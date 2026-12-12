@@ -1,5 +1,8 @@
 ---
 import Base from '../../layouts/Base.astro';
+import sketchData from '../../data/sketches.json';
+
+const sketches = sketchData.map((s) => s.file);
 
 const categories = [
   { slug: 'generative-interactive', label: 'Creative Coding', preview: 'sketch' },
@@ -66,12 +69,8 @@ const categories = [
   </div>
 </Base>
 
-<script is:inline>
+<script is:inline define:vars={{ sketches }}>
 (function() {
-  var sketches = [
-    'Beziorb', 'Circles', 'Eigenfield', 'Hearth', 'Hive', 'Hypertorus',
-    'Julia', 'Lightspeed', 'Portiere', 'Puddle', 'Swirl', 'Tesseractal'
-  ];
 
   var basePath = '/work/generative-interactive/';
   var currentIndex = 0;

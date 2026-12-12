@@ -18,6 +18,71 @@
     let hueShift = 0;
     let phi = (1 + Math.sqrt(5)) / 2; // Golden ratio
 
+    // Embodied touch: the breathing wave radiates outward from the
+    // fingertip (each cell's phase shifted by its distance to the touch),
+    // and cells near the finger swell and thicken — a presence in the
+    // comb. Eases back to the global breath when the hand lifts.
+    let hvTx = 0, hvTy = 0;   // touch in center-relative coords (lerped)
+    let hvAmt = 0;            // 0..1 presence of the hand
+
+    // The wake: dragging leaves a trail of excitation — cells the finger
+    // passes over glow, swell and thicken, then relax over ~2.5s. The
+    // comb's total excitation (its stirred-up state, with the same decay)
+    // is emitted so the SOUND reacts to the changing structure: excited
+    // comb = longer singing notes, more surfacing harmony, buzzing grain.
+    let hvTrail = [];
+    function hvExc(ax, ay) {
+      let e = 0;
+      const now = millis();
+      for (let i = 0; i < hvTrail.length; i++) {
+        const a = 1 - (now - hvTrail[i].born) / 2500;
+        if (a <= 0) continue;
+        const dx = ax - hvTrail[i].x, dy = ay - hvTrail[i].y;
+        e += a * Math.exp(-(dx * dx + dy * dy) / (2 * 110 * 110));
+      }
+      return Math.min(1, e);
+    }
+
+    // ScrnSvr embodiment bridge bookkeeping (emission only): EVERY SHAPE'S
+    // MOVEMENT IS A NOTE. Because the wave radiates from the fingertip,
+    // cells at the same distance move as one — they crest in concentric
+    // rings. Each (depth × distance-ring) is a tracked voice: 4 depths ×
+    // 6 rings = 24 cell-bands, each singing at its moment of maximum
+    // inflation. As the wavefront expands, rings crest in distance order —
+    // an outward-cascading arpeggio from under the finger, every breath.
+    // Depth picks the register (outer huge cells lowest), ring walks up
+    // within it; the hue wheel tilts the whole ladder (±2 steps). Touch-
+    // gated; the clock is one steady tempo (no vertical speed dial).
+    // 24 anchors pinned in the comb (4 depth-registers × 6 directions),
+    // each tracking the EXACT wave formula at its position. Moving the
+    // finger changes every anchor's distance to the wave-origin, so a
+    // swipe sweeps their phases — a shower of crests on every swipe, at
+    // any interaction length (the old finger-relative rings only showered
+    // during the touch-down ramp). Held still, the breath cascade returns.
+    const HV_ANCH = [];
+    (function () {
+      const R = [60, 150, 240, 330];
+      for (let dpi = 0; dpi < 4; dpi++)
+        for (let j = 0; j < 6; j++)
+          HV_ANCH.push({ x: Math.cos((j * Math.PI) / 3) * R[dpi], y: Math.sin((j * Math.PI) / 3) * R[dpi] });
+    })();
+    let hvCellPrev = new Array(24).fill(0);
+    let hvCellRising = new Array(24).fill(false);
+    let hvCellLast = new Array(24).fill(-1e9);
+    let hvSeeded = false;
+    let hvLastPulse = -1e9;
+    // Harmonic liturgy: chord anchors rotate every ~2 breaths (C → Am →
+    // Dsus, all inside the pentatonic ladder); ~60% of cell-notes snap to
+    // the reigning chord, so each breath's cascade is a chord-colored
+    // variant — stable within an anchor, transforming at each turn. Each
+    // change sounds a soft root swell. Index sets on the 24-note ladder:
+    const HV_CHORDS = [
+      [0, 2, 3, 5, 6, 8, 10, 11, 12, 14, 15, 17, 18, 19, 21, 23], // C:  C E G
+      [0, 2, 4, 5, 7, 8, 10, 12, 14, 16, 17, 18, 20, 21, 23],     // Am: A C E
+      [1, 3, 4, 6, 7, 9, 11, 13, 15, 16, 19, 20, 22],             // Dsus: D G A
+    ];
+    let hvPrevAnchor = -1;
+
     function setup() {
       createCanvas(windowWidth, windowHeight);
       noFill();
@@ -30,31 +95,128 @@
 
       let hasInput = touches.length > 0 || (mouseIsPressed && mouseX >= 0 && mouseX <= width && mouseY >= 0 && mouseY <= height);
 
+      // One steady tempo: the comb breathes at its own consistent pace
+      // (no vertical speed dial) — interaction lives in the wave's origin,
+      // the hue wheel, and how the notes respond to motion.
+      speedFactor = baseSpeed;
       if (hasInput) {
         let yPos = touches.length > 0 ? touches[0].y : mouseY;
         let xPos = touches.length > 0 ? touches[0].x : mouseX;
 
-        let targetSpeed = map(yPos, height, 0, 0.002, 0.05, true);
         let targetHueShift = map(xPos, 0, width, 0, 360, true);
-
-        speedFactor = lerp(speedFactor, targetSpeed, 0.05);
         hueShift = lerp(hueShift, targetHueShift, 0.05);
-      } else {
-        speedFactor = lerp(speedFactor, baseSpeed, 0.05);
-        hueShift = lerp(hueShift, 0, 0.05);
-      }
 
-      recursivePattern(0, 0, min(width, height) * 0.4, 4, 1);
+        // The hand's presence: waves radiate from here.
+        hvTx = lerp(hvTx, xPos - width / 2, 0.15);
+        hvTy = lerp(hvTy, yPos - height / 2, 0.15);
+        hvAmt = lerp(hvAmt, 1, 0.08);
+
+        // The wake: drop a trail point every ~14px of finger travel.
+        const px = xPos - width / 2, py = yPos - height / 2;
+        if (!hvTrail.length || dist(px, py, hvTrail[hvTrail.length - 1].x, hvTrail[hvTrail.length - 1].y) > 14) {
+          hvTrail.push({ x: px, y: py, born: millis() });
+          if (hvTrail.length > 8) hvTrail.shift();
+        }
+      } else {
+        hueShift = lerp(hueShift, 0, 0.05);
+        hvAmt = lerp(hvAmt, 0, 0.06);
+      }
+      // Expire relaxed trail points.
+      while (hvTrail.length && millis() - hvTrail[0].born > 2500) hvTrail.shift();
+
+      recursivePattern(0, 0, width * 0.4, 4, 1, 0, 0);
       t += speedFactor;
+
+      // ScrnSvr embodiment bridge: breath is the top-level hexagon's
+      // displacement pulse (sin(t + depth) at depth 4) — it quickens as touch
+      // raises the speed. Energy is that speed, normalized. No-op outside the app.
+      // exc: the comb's stirred-up state — trail recency, decaying ~2.5s.
+      let hvExcTotal = 0;
+      const hvNowE = millis();
+      for (let i = 0; i < hvTrail.length; i++) hvExcTotal += Math.max(0, 1 - (hvNowE - hvTrail[i].born) / 2500);
+      const hvExcN = Math.min(1, hvExcTotal / 5);
+      if (window.Sanctum) Sanctum.emit('system.phase', { breath: 0.5 + 0.5 * sin(t + 4), energy: hvAmt, exc: hvExcN, touching: hasInput ? 1 : 0 });
+
+      // Cell-band crests (see bookkeeping above): every shape's movement,
+      // one note per ring at maximum inflation.
+      if (window.Sanctum) {
+        const hvNow = millis();
+        const sector = Math.max(0, Math.min(2, Math.floor((hueShift / 360) * 3)));
+        const tilt = (sector - 1) * 2; // hue tilts the ladder ±2 steps
+        // The liturgy turns (touch-gated root swell on each anchor change).
+        const anchor = Math.floor(t / 12.566) % 3; // every ~2 breaths
+        if (hvPrevAnchor === -1) hvPrevAnchor = anchor;
+        else if (anchor !== hvPrevAnchor) {
+          if (hasInput) Sanctum.emit('structure.event', { kind: 'root', ri: anchor / 2 });
+          hvPrevAnchor = anchor;
+        }
+        for (let dpi = 0; dpi < 4; dpi++) {
+          const depth = dpi + 1;
+          for (let r = 0; r < 6; r++) {
+            const idx = dpi * 6 + r;
+            const anc = HV_ANCH[idx];
+            const dA = dist(anc.x, anc.y, hvTx, hvTy);
+            // Tracker coupling is 2x the visual wavelength so a full swipe
+            // sweeps most anchors past a crest — the multitude on every
+            // swipe, not just the first.
+            const v = sin(t + depth - hvAmt * dA * 0.016);
+            const rising = v > hvCellPrev[idx];
+            if (hvSeeded && hasInput && !rising && hvCellRising[idx]
+                && hvNow - hvCellLast[idx] > 300 && hvNow - hvLastPulse > 80) {
+              hvCellLast[idx] = hvNow;
+              hvLastPulse = hvNow;
+              let nIdx = Math.max(0, Math.min(23, (4 - depth) * 6 + r + tilt));
+              // Chord gravity (~60%, deterministic per index and anchor):
+              // the cascade leans into the reigning chord.
+              const gseed = (nIdx * 0.618 + anchor * 0.37) % 1;
+              if (gseed < 0.6) {
+                const set = HV_CHORDS[anchor];
+                let best = set[0];
+                for (const c of set) if (Math.abs(c - nIdx) < Math.abs(best - nIdx)) best = c;
+                nIdx = best;
+              }
+              // Spatially true: pan from the anchor's own position, fade
+              // by its actual distance to the finger.
+              const px = Math.max(0, Math.min(1, anc.x / 430 + 0.5));
+              const rgv = Math.min(1, dA / 500);
+              Sanctum.emit('structure.event', { kind: 'cell', di: nIdx / 23, rw: (4 - depth) / 3, rg: rgv, px: px });
+              // The gleam: a soft companion two steps below, a breath
+              // behind — harmony blooming inside the cascade.
+              if ((nIdx * 0.517 + anchor * 0.71) % 1 > 0.72) {
+                const gdi = Math.max(0, nIdx - 2) / 23;
+                setTimeout(() => { if (window.Sanctum) Sanctum.emit('structure.event', { kind: 'gleam', di: gdi, rg: rgv, px: px }); }, 60);
+              }
+            }
+            hvCellRising[idx] = rising;
+            hvCellPrev[idx] = v;
+          }
+        }
+        hvSeeded = true;
+      }
     }
 
-    function recursivePattern(x, y, size, depth, layer) {
+    function recursivePattern(x, y, size, depth, layer, ax, ay) {
       if (depth === 0) return;
 
       push();
       translate(x, y);
 
-      let displacement = sin(t + depth) * size;
+      // The wave radiates from the fingertip: this cell's phase is shifted
+      // by its distance to the touch (~one wavelength across the whole
+      // comb — a single clean traveling ripple), scaled by the hand's
+      // presence. Untouched, it's the original global breath.
+      let hvD = dist(ax, ay, hvTx, hvTy);
+      let hvWave = sin(t + depth - hvAmt * hvD * 0.008); // minus: crests travel OUTWARD from the finger
+      let displacement = hvWave * size;
+      let waveN = 0.5 + 0.5 * hvWave; // 0 = contracted, 1 = cresting
+
+      // Presence under the finger PLUS the wake it left behind: nearby and
+      // recently-stirred cells swell; stroke weight is calligraphic —
+      // proportional to the cell's size in the hierarchy AND its live
+      // inflation, with presence/wake thickening on top.
+      let hvProx = Math.min(1, hvAmt * exp(-(hvD * hvD) / (2 * 140 * 140)) + 0.85 * hvExc(ax, ay));
+      strokeWeight((0.3 + 1.5 * (size / (width * 0.4))) * (0.4 + 0.6 * (1 + hvWave)) + 1.6 * hvProx);
+      size = size * (1 + 0.14 * hvProx);
 
       beginShape();
       for (let i = 0; i < 6; i++) {
@@ -65,14 +227,21 @@
         let sx2 = cos(angle2) * (size + displacement);
         let sy2 = sin(angle2) * (size + displacement);
 
-        // Divine hue logic: each layer evolves color at different harmonic offsets without affecting speed
-        let baseHue = (t * 40 + hueShift + layer * 60) % 360;
-        let hue1 = (baseHue + 120 * (i % 3)) % 360;
-        let hue2 = (baseHue + 120 * ((i + 1) % 3)) % 360;
+        // Mesmeric color: analogous layers (30° apart) with a subtle
+        // gradient sweeping around each hexagon — and the LIGHT breathes
+        // with the geometry: hue shimmers, saturation deepens, and
+        // brightness swells as the cell crests, dimming to embers as it
+        // contracts. Because the wave radiates from the fingertip, the
+        // color-light literally flows outward from the touch.
+        let baseHue = (t * 24 + hueShift + layer * 30 + waveN * 50) % 360;
+        let hue1 = (baseHue + i * 10) % 360;
+        let hue2 = (baseHue + (i + 1) * 10) % 360;
+        let hvSat = min(100, 70 + 25 * waveN + 12 * hvProx);
+        let hvBright = min(100, 55 + 40 * waveN + 15 * hvProx);
 
-        stroke(hue1, 100, 100);
+        stroke(hue1, hvSat, hvBright);
         line(0, 0, sx1, sy1);
-        stroke(hue2, 100, 100);
+        stroke(hue2, hvSat, hvBright);
         line(sx1, sy1, sx2, sy2);
       }
       endShape(CLOSE);
@@ -82,10 +251,25 @@
         let angle = TWO_PI / 6 * i;
         let newX = cos(angle) * size * 0.5;
         let newY = sin(angle) * size * 0.5;
-        recursivePattern(newX, newY, newSize, depth - 1, layer + 1);
+        recursivePattern(newX, newY, newSize, depth - 1, layer + 1, ax + newX, ay + newY);
       }
 
       pop();
+    }
+
+    function touchStarted() {
+      if (window.Sanctum && touches.length) Sanctum.emit('touch.begin', { x: touches[0].x / width, y: touches[0].y / height });
+      return false;
+    }
+
+    function touchMoved() {
+      if (window.Sanctum && touches.length) Sanctum.emit('touch.move', { x: touches[0].x / width, y: touches[0].y / height });
+      return false;
+    }
+
+    function touchEnded() {
+      if (window.Sanctum && touches.length === 0) Sanctum.emit('touch.end', {});
+      return false;
     }
 
     function windowResized() {

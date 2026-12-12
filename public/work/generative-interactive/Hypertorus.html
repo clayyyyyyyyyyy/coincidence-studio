@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"/>
   <title>Hypertorus</title>
   <style>
     html,body{ margin:0; padding:0; background:#000; height:100%; overflow:hidden; }
@@ -10,7 +10,12 @@
   </style>
 </head>
 <body>
-  <script src="https://cdn.jsdelivr.net/npm/p5@1.9.3/lib/p5.min.js"></script>
+  <!-- The space inside this tag is deliberate. The app's gallery preview
+       swaps any `src="...p5..."></script>` tag for p5 1.4.2, whose lighting
+       renders this piece greener and yellower than fullscreen (1.9.3). The
+       space keeps the tile on 1.9.3 so it matches fullscreen and the
+       thumbnail. -->
+  <script src="https://cdn.jsdelivr.net/npm/p5@1.9.3/lib/p5.min.js"> </script>
   <script>
     let angle = 0;
     let wAngle = 0;
@@ -19,9 +24,36 @@
     let inputX = null;
     let inputY = null;
     let isInteracting = false;
+    let wasInteracting = false; // embodiment bridge: begin/end edge detection only
+    let htPrevCos = null;       // embodiment bridge: per-layer bloom-peak detection only
+    let htPrevInX = null, htPrevInY = null, htLastMoveMs = -1e9; // embodiment bridge: motion gate only
+    let htLastEmit = -1e9; // global cross-kind gap: two notes in one audio quantum force voice steals (crackle)
+
+    // Two-finger pinch zooms the structure. The zoom stays where the pinch
+    // leaves it. Once a pinch starts, single-finger control waits until
+    // every finger lifts, so the finger left behind doesn't jolt the
+    // rotation and rate.
+    const ZOOM_MIN = 0.4;
+    const ZOOM_MAX = 3.0;
+    let zoom = 1;
+    let pinchStartDist = null;
+    let pinchStartZoom = 1;
+    let pinchLock = false;
 
     function setup() {
-      createCanvas(windowWidth, windowHeight, WEBGL);
+      if (windowWidth <= 280) {
+        // Gallery tile: draw the fullscreen frame itself, at the phone's
+        // screen size and density, and let the tile's CSS shrink it to fit,
+        // so the tile matches fullscreen and the thumbnail. (The old
+        // tile-size path rebuilt the context for MSAA and drew the
+        // structure at a different size.)
+        const sw = (window.screen && screen.width) || 393;
+        const sh = (window.screen && screen.height) || 852;
+        createCanvas(Math.min(sw, sh), Math.max(sw, sh), WEBGL);
+        pixelDensity(3);
+      } else {
+        createCanvas(windowWidth, windowHeight, WEBGL);
+      }
       colorMode(HSB, 360, 75, 75);
       noStroke();
     }
@@ -30,7 +62,22 @@
       background(0);
 
       // Input handling
-      if (touches.length > 0) {
+      if (touches.length >= 2) {
+        const d = Math.hypot(touches[0].x - touches[1].x, touches[0].y - touches[1].y);
+        if (pinchStartDist === null) {
+          pinchStartDist = Math.max(d, 1);
+          pinchStartZoom = zoom;
+        }
+        zoom = constrain(pinchStartZoom * d / pinchStartDist, ZOOM_MIN, ZOOM_MAX);
+        pinchLock = true;
+      } else {
+        pinchStartDist = null;
+        if (touches.length === 0 && !mouseIsPressed) pinchLock = false;
+      }
+
+      if (pinchLock) {
+        isInteracting = false;
+      } else if (touches.length > 0) {
         inputX = touches[0].x;
         inputY = touches[0].y;
         isInteracting = true;
@@ -49,40 +96,92 @@
       if (isInteracting) {
         touchYFactor = constrain(map(inputY, 0, height, 1.2, 0.2), 0.2, 1.2);
         touchXFactor = constrain(map(inputX, 0, width, 0.2, 1.2), 0.2, 1.2);
-      } else {
+      } else if (!pinchLock) {
         touchYFactor = lerp(touchYFactor, 0.5, 0.02);
         touchXFactor = lerp(touchXFactor, 0.5, 0.02);
       }
 
-      // Mobile vs desktop logic
-      let layers, pointsPerLayer, sphereSize, torusRadius, torusTube, maxRadius;
-      if (width <= 800) {
-        // Mobile: preserve original values
-        layers = 35;
-        pointsPerLayer = 35;
-        sphereSize = 3;
-        torusRadius = 5;
-        torusTube = 2;
-        maxRadius = 200;
-      } else {
-        // Desktop: scale up
-        let scaleFactor = min(width, height) / 800;
-        layers = floor(35 * scaleFactor);
-        pointsPerLayer = floor(35 * scaleFactor);
-        sphereSize = 3 * scaleFactor;
-        torusRadius = 5 * scaleFactor;
-        torusTube = 2 * scaleFactor;
-        maxRadius = min(width * 0.4, height * 0.35);
+      // ScrnSvr embodiment bridge: breath is the structure's radius pulse
+      // (sin(frameCount*0.01*touchYFactor) — quickens when touch raises the
+      // rate); energy is the rotation factor. No-op outside the app.
+      if (window.Sanctum) {
+        if (isInteracting && !wasInteracting) Sanctum.emit('touch.begin', { x: inputX / width, y: inputY / height });
+        else if (isInteracting) Sanctum.emit('touch.move', { x: inputX / width, y: inputY / height });
+        else if (wasInteracting) Sanctum.emit('touch.end', {});
+        Sanctum.emit('system.phase', { breath: 0.5 + 0.5 * sin(frameCount * 0.01 * touchYFactor), energy: (touchYFactor - 0.2) / 1.0 });
       }
+      wasInteracting = isInteracting;
+
+      // Scale by width relative to phone-fullscreen reference (~430).
+      // Any canvas renders like that view scaled to fit width. SIZE_BUMP
+      // makes the structure ~10% larger than a literal 1:1 mapping.
+      const REF = 430;
+      const SIZE_BUMP = 1.1;
+      const s = (width / REF) * SIZE_BUMP;
+      const layers = 35;
+      const pointsPerLayer = 35;
+      const sphereSize = 3 * s;
+      const torusRadius = 5 * s;
+      const torusTube = 2 * s;
+      const maxRadius = 200 * s;
 
       const globalHueShift = frameCount * 0.3 * touchYFactor;
 
-      // Lighting
-      let lx = sin(frameCount * 0.01) * 600;
-      let ly = cos(frameCount * 0.01) * 600;
-      let lz = sin(frameCount * 0.01) * cos(frameCount * 0.01) * 600;
+      // ScrnSvr embodiment bridge: each of the 35 layers pulses on its own
+      // phase offset — and the note fires the moment a layer collapses
+      // through its TIGHTEST radius (sin minimum: cos flips negative →
+      // positive), the visually sharpest instant, when the layer pinches
+      // into the structure's waist. Torus layers (every 3rd, matching the
+      // draw loop) and sphere layers are distinct event kinds so they can
+      // speak with different voices. Notes only sound while touching — the
+      // conversation is with your hand. Tempo follows touchYFactor exactly
+      // like the visuals. Emission-only.
+      if (window.Sanctum) {
+        // Motion gate: blooms speak only while the finger is actually moving
+        // (>1.5px within the last 200ms) — a resting finger holds the piece
+        // in silence. The 200ms grace lets a phrase finish its breath.
+        if (isInteracting) {
+          if (htPrevInX === null || Math.abs(inputX - htPrevInX) + Math.abs(inputY - htPrevInY) > 1.5) {
+            htLastMoveMs = millis();
+          }
+          htPrevInX = inputX;
+          htPrevInY = inputY;
+        } else {
+          htPrevInX = htPrevInY = null;
+        }
+        const touchInMotion = isInteracting && millis() - htLastMoveMs < 200;
+
+        const seeding = !htPrevCos || htPrevCos.length !== layers;
+        if (seeding) htPrevCos = new Array(layers);
+        for (let j = 0; j < layers; j++) {
+          const bloomPhase = frameCount * 0.01 * touchYFactor + map(j, 0, layers, -PI, PI);
+          const c = cos(bloomPhase);
+          // Seed silently on the first frame so layers already past their
+          // pinch don't all fire at once. One global 90ms floor across
+          // BOTH kinds: sustained fast scrubbing was overrunning the
+          // 8-voice pool and stealing audible voices (crackle).
+          if (!seeding && touchInMotion && htPrevCos[j] < 0 && c >= 0
+              && millis() - htLastEmit > 90) {
+            htLastEmit = millis();
+            Sanctum.emit('structure.event', {
+              kind: j % 3 === 0 ? 'torusBloom' : 'sphereBloom',
+              layer: j / (layers - 1),
+              rate: touchYFactor - 0.2,
+              x: touchXFactor - 0.2
+            });
+          }
+          htPrevCos[j] = c;
+        }
+      }
+
+      // Lighting orbit scales with s so lights stay outside the structure
+      let lx = sin(frameCount * 0.01) * 600 * s;
+      let ly = cos(frameCount * 0.01) * 600 * s;
+      let lz = sin(frameCount * 0.01) * cos(frameCount * 0.01) * 600 * s;
       pointLight(255, 255, 255, lx, ly, lz);
       ambientLight(40, 40, 40);
+
+      scale(zoom);
 
       // Rotation
       rotateX(frameCount * 0.003 * touchXFactor);
@@ -119,6 +218,11 @@
 
       angle += 0.006;
       wAngle += 0.02 * touchYFactor;
+    }
+
+    // Keep the web view from scrolling or zooming the page under a pinch.
+    function touchMoved() {
+      return false;
     }
 
     function windowResized() {

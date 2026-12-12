@@ -1,21 +1,8 @@
 ---
 import Base from '../../../layouts/Base.astro';
+import data from '../../../data/sketches.json';
 
 export function getStaticPaths() {
-  const data = [
-    { slug: 'beziorb', file: 'Beziorb', title: 'Beziorb' },
-    { slug: 'circles', file: 'Circles', title: 'Circles' },
-    { slug: 'eigenfield', file: 'Eigenfield', title: 'Eigenfield' },
-    { slug: 'hearth', file: 'Hearth', title: 'Hearth' },
-    { slug: 'hive', file: 'Hive', title: 'Hive' },
-    { slug: 'hypertorus', file: 'Hypertorus', title: 'Hypertorus' },
-    { slug: 'julia', file: 'Julia', title: 'Julia' },
-    { slug: 'lightspeed', file: 'Lightspeed', title: 'Lightspeed' },
-    { slug: 'portiere', file: 'Portiere', title: 'Portiere' },
-    { slug: 'puddle', file: 'Puddle', title: 'Puddle' },
-    { slug: 'swirl', file: 'Swirl', title: 'Swirl' },
-    { slug: 'tesseractal', file: 'Tesseractal', title: 'Tesseractal' },
-  ];
   return data.map((s) => ({ params: { slug: s.slug }, props: { sketches: data } }));
 }
 

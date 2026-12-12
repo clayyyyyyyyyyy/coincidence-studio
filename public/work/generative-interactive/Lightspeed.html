@@ -29,12 +29,36 @@
     let omegaX = 0, omegaY = 0, omegaZ = 0;
     let targetOmegaX = 0, targetOmegaY = 0, targetOmegaZ = 0;
 
+    // ScrnSvr embodiment bridge bookkeeping (emission only): per-axis armed
+    // sign for course-reversal detection (hysteresis so drift jitter never
+    // fires), and per-axis sector counters — each axis sweeping through a
+    // 30° sector of orientation is a melodic event, so the sky has fixed
+    // notes and the drift (or your steering) flies through them.
+    let lsArm = [0, 0, 0];
+    let lsPrevSector = null;
+
+    // Stardust: your finger touches the stars. Each nearer point of the
+    // lattice that slides under the fingertip (the lattice turning beneath
+    // a resting finger, or your drag turning it) emits 'dust': near, big
+    // points sound low, far, small ones high, panned where you touch.
+    let lsUnder = new Set();
+
     // --- touch feels like original ---
     let rotationSpeedX = 0.001; // same semantics as your original
     let rotationSpeedY = 0.001;
 
     function setup() {
-      createCanvas(windowWidth, windowHeight, WEBGL);
+      if (windowWidth <= 280) {
+        // Gallery tile: draw the fullscreen frame itself, at the phone's
+        // screen size and density, and let the tile's CSS shrink it to fit
+        // (width:100%) and crop it to the middle, as the thumbnail is.
+        const sw = (window.screen && screen.width) || 393;
+        const sh = (window.screen && screen.height) || 852;
+        createCanvas(Math.min(sw, sh), Math.max(sw, sh), WEBGL);
+        pixelDensity(3);
+      } else {
+        createCanvas(windowWidth, windowHeight, WEBGL);
+      }
       noiseDetail(4, 0.5);
       colorMode(HSB, 360, 100, 100, 100);
     }
@@ -52,10 +76,114 @@
       omegaY = lerp(omegaY, targetOmegaY, ease);
       omegaZ = lerp(omegaZ, targetOmegaZ, ease);
 
+      // ScrnSvr embodiment bridge: breath is the Perlin drift intent on the
+      // yaw axis (already computed above); energy is total angular speed
+      // normalized. Each axis genuinely reversing direction (crossing zero
+      // with >30% excursion on both sides — hysteresis, not jitter) is a
+      // discrete "reversal" event: the ship coming about. No-op outside the app.
+      if (window.Sanctum) {
+        Sanctum.emit('system.phase', {
+          breath: (targetOmegaY / maxOmega + 1) / 2,
+          energy: Math.min(1, (Math.abs(omegaX) + Math.abs(omegaY) + Math.abs(omegaZ)) / (3 * maxOmega))
+        });
+        // Touch-gated: the sky only sings under a hand. Trackers keep
+        // running so a new touch never opens on a burst.
+        const lsTouching = touches.length > 0 || mouseIsPressed;
+        const lsOmegas = [omegaX, omegaY, omegaZ];
+        const lsTargets = [targetOmegaX, targetOmegaY, targetOmegaZ];
+        const lsTh = maxOmega * 0.2;
+        for (let a = 0; a < 3; a++) {
+          const o = lsOmegas[a];
+          if (lsArm[a] === 0) {
+            if (Math.abs(o) > lsTh) lsArm[a] = o > 0 ? 1 : -1;
+          } else if (lsArm[a] > 0 && o < -lsTh) {
+            lsArm[a] = -1;
+            if (lsTouching) Sanctum.emit('structure.event', { kind: 'reversal', axis: a, ax: a / 2, v: Math.min(1, Math.abs(lsTargets[a]) / maxOmega) });
+          } else if (lsArm[a] < 0 && o > lsTh) {
+            lsArm[a] = 1;
+            if (lsTouching) Sanctum.emit('structure.event', { kind: 'reversal', axis: a, ax: a / 2, v: Math.min(1, Math.abs(lsTargets[a]) / maxOmega) });
+          }
+        }
+
+        // Orientation sectors: the melody of the sky. 7.5° sectors (48 per
+        // rotation — fine enough that a drag plays runs under the hand,
+        // Circles-pop cadence), cycling each axis through its 8-note
+        // register (X low, Y mid, Z sparkle — ai indexes the profile's
+        // 24-note triple stave). Crossing INTO a sector twinkles upward
+        // (approaching light), falling back out sighs downward (receding).
+        const lsAngles = [angleX, angleY, angleZ];
+        const lsSect = Math.PI / 24;
+        if (lsPrevSector === null) {
+          lsPrevSector = lsAngles.map((ang) => Math.floor(ang / lsSect));
+        } else {
+          for (let a = 0; a < 3; a++) {
+            const s = Math.floor(lsAngles[a] / lsSect);
+            if (s !== lsPrevSector[a]) {
+              // Cross-axis coupling: this axis's note is shifted by the NEXT
+              // axis's current sector, so the melody depends on the whole 3D
+              // attitude — locally stepwise (the other axis moves slowly
+              // within one sweep), globally transposing within the
+              // pentatonic as the attitude drifts. Emergent, never random.
+              const sOther = lsPrevSector[(a + 1) % 3];
+              const ni8 = (((s + sOther) % 8) + 8) % 8;
+              const up = s > lsPrevSector[a];
+              if (lsTouching) {
+                Sanctum.emit('structure.event', {
+                  kind: up ? 'twinkleUp' : 'twinkleDown',
+                  ai: (a * 8 + ni8) / 23,
+                  ax: a / 2,
+                });
+              }
+              lsPrevSector[a] = s;
+            }
+          }
+        }
+      }
+
       // Integrate angles (ambient drift)
       angleX += omegaX;
       angleY += omegaY;
       angleZ += omegaZ * 0.35; // keep Z subtle
+
+      // Stardust (see top): project the lattice the way it is drawn below
+      // and find the points newly under the fingertip.
+      if (window.Sanctum) {
+        const touchingNow = touches.length > 0 || mouseIsPressed;
+        if (touchingNow) {
+          const fx = (touches.length ? touches[0].x : mouseX) - width / 2;
+          const fy = (touches.length ? touches[0].y : mouseY) - height / 2;
+          const eyeZ = (height / 2) / Math.tan(Math.PI / 6);
+          const cx = Math.cos(angleX), sx = Math.sin(angleX);
+          const cy = Math.cos(angleY), sy = Math.sin(angleY);
+          const cz = Math.cos(angleZ), sz = Math.sin(angleZ);
+          const now = new Set();
+          let k = 0, best = 0;
+          for (let x = -width / 2; x < width / 2; x += stepSize) {
+            for (let y = -height / 2; y < height / 2; y += stepSize) {
+              for (let z = -height / 2; z < height / 2; z += stepSize, k++) {
+                const x1 = cz * x - sz * y, y1 = sz * x + cz * y;      // Rx Ry Rz p
+                const x2 = cy * x1 + sy * z, z2 = -sy * x1 + cy * z;
+                const y3 = cx * y1 - sx * z2, z3 = sx * y1 + cx * z2;
+                if (z3 > eyeZ * 0.8) continue;
+                const sc = eyeZ / (eyeZ - z3);                        // perspective scale
+                if (sc < 0.85) continue;                              // only the nearer, bigger points
+                const dx = x2 * sc - fx, dy = y3 * sc - fy;
+                if (dx * dx + dy * dy < 81 * sc) {
+                  now.add(k);
+                  if (!lsUnder.has(k) && sc > best) best = sc;
+                }
+              }
+            }
+          }
+          lsUnder = now;
+          if (best > 0) {
+            const near = Math.min(1, (best - 0.85) / 1.2);
+            Sanctum.emit('structure.event', { kind: 'dust', near, far: 1 - near, x: (fx + width / 2) / width });
+          }
+        } else if (lsUnder.size) {
+          lsUnder = new Set();
+        }
+      }
 
       // Transform & light
       rotateX(angleX);
@@ -63,7 +191,6 @@
       rotateZ(angleZ);
       pointLight(250, 250, 250, 250, 250, 250);
 
-      // Points field
       for (let x = -width / 2; x < width / 2; x += stepSize) {
         for (let y = -height / 2; y < height / 2; y += stepSize) {
           for (let z = -height / 2; z < height / 2; z += stepSize) {
@@ -79,10 +206,21 @@
     }
 
     // Touch/mouse drag: exactly like original feel (no inertia)
+    function touchStarted() {
+      if (window.Sanctum && touches.length) Sanctum.emit('touch.begin', { x: touches[0].x / width, y: touches[0].y / height });
+      return false;
+    }
+
     function touchMoved() {
       angleX += (mouseY - pmouseY) * rotationSpeedX; // vertical drag -> pitch
       angleY += (mouseX - pmouseX) * rotationSpeedY; // horizontal drag -> yaw
+      if (window.Sanctum) Sanctum.emit('touch.move', { x: mouseX / width, y: mouseY / height });
       return false; // prevent scroll
+    }
+
+    function touchEnded() {
+      if (window.Sanctum && touches.length === 0) Sanctum.emit('touch.end', {});
+      return false;
     }
 
     function windowResized() {

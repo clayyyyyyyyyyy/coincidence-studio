@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+  <title>Superposition</title>
+  <style>
+    html,body{ margin:0; padding:0; background:#000; height:100%; overflow:hidden; overscroll-behavior:none; }
+    canvas{ display:block; }
+  </style>
+</head>
+<body>
+  <script src="https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js"></script>
+  <script>
+// Superposition — the Wigner (phase-space) portrait of two wave packets interfering (a
+// Wigner "cat state": two Gaussian lobes with quantum fringes between them),
+// wrapped onto a 4D Clifford hypersurface and projected into the void.
+
+let sh;
+
+const vert = `
+precision highp float;
+attribute vec3 aPosition;
+attribute vec2 aTexCoord;
+varying vec2 vUv;
+
+void main() {
+  vUv = aTexCoord;
+  vec4 p = vec4(aPosition, 1.0);
+  p.xy = p.xy * 2.0 - 1.0;
+  gl_Position = p;
+}
+`;
+
+const frag = `
+precision highp float;
+
+varying vec2 vUv;
+
+uniform vec2 u_resolution;
+uniform vec2 u_mouse;
+uniform float u_time;
+uniform float u_swell;   // 0..1: rises while held, settles after release
+uniform float u_strike;  // 0..1: brief pulse on touch-down
+
+#define PI 3.14159265359
+#define TAU 6.28318530718
+
+// ------------------------------------------------------------
+// 4D ROTATION & PROJECTION UTILITIES
+// ------------------------------------------------------------
+
+mat2 rot(float a) {
+  float c = cos(a), s = sin(a);
+  return mat2(c, -s, s, c);
+}
+
+vec4 rotateXW(vec4 p, float a) {
+  float c = cos(a), s = sin(a);
+  return vec4(c * p.x - s * p.w, p.y, p.z, s * p.x + c * p.w);
+}
+
+vec4 rotateYZ(vec4 p, float a) {
+  float c = cos(a), s = sin(a);
+  return vec4(p.x, c * p.y - s * p.z, s * p.y + c * p.z, p.w);
+}
+
+vec4 rotateZW(vec4 p, float a) {
+  float c = cos(a), s = sin(a);
+  return vec4(p.x, p.y, c * p.z - s * p.w, s * p.z + c * p.w);
+}
+
+// ------------------------------------------------------------
+// SPECTRAL COLORING
+// ------------------------------------------------------------
+
+vec3 palette(float t, vec3 d) {
+  vec3 a = vec3(0.5, 0.5, 0.5);
+  vec3 b = vec3(0.5, 0.5, 0.5);
+  vec3 c = vec3(1.0, 1.0, 1.0);
+  return a + b * cos(TAU * (c * t + d));
+}
+
+vec3 spectralDispersion(float t, float shift) {
+  vec3 r = palette(t + shift * 0.06, vec3(0.00, 0.15, 0.33));
+  vec3 g = palette(t,               vec3(0.10, 0.22, 0.45));
+  vec3 b = palette(t - shift * 0.06, vec3(0.20, 0.30, 0.55));
+  return vec3(r.r, g.g, b.b);
+}
+
+// ------------------------------------------------------------
+// WIGNER PHASE FIELD
+// ------------------------------------------------------------
+
+float gauss(vec2 p, vec2 c, vec2 s) {
+  vec2 q = (p - c) / s;
+  return exp(-dot(q, q));
+}
+
+float wignerField(vec2 p, float t, vec2 mouse, out float env, out float fringe) {
+  float separation = 1.25 + 0.18 * sin(t * 0.2) + mouse.x * 0.3;
+  float vertical   = 0.20 * sin(t * 0.13) + mouse.y * 0.3;
+
+  vec2 c1 = vec2(-separation, vertical);
+  vec2 c2 = vec2( separation, -vertical);
+  vec2 sigma = vec2(0.65 + 0.05 * sin(t * 0.15), 0.82 + 0.06 * cos(t * 0.12));
+
+  float l1 = gauss(p, c1, sigma);
+  float l2 = gauss(p, c2, sigma);
+
+  env = exp(-0.85 * p.x * p.x - 0.55 * p.y * p.y);
+
+  float freq = 8.0 + separation * 3.8 + 0.5 * sin(t * 0.08);
+  float phase = t * 0.22 + mouse.x * 1.8;
+
+  float coord = p.y + 0.10 * sin(p.x * 2.1 + t * 0.07) + 0.05 * sin(p.x * 4.3 - t * 0.05);
+
+  float f1 = cos(freq * coord + phase);
+  float f2 = cos(freq * 0.5 * (p.y + 0.14 * sin(p.x * 2.5 - t * 0.04)) + p.x * 1.4 - phase * 0.4);
+  float f3 = cos(freq * 0.5 * (p.y - 0.14 * sin(p.x * 2.5 + t * 0.03)) - p.x * 1.4 + phase * 0.35);
+
+  fringe = f1 + 0.28 * (f2 * f3);
+  return 0.85 * (l1 + l2) + env * fringe * 1.15;
+}
+
+// ------------------------------------------------------------
+// 4D CLIFFORD HYPERSURFACE EMBEDDING
+// ------------------------------------------------------------
+
+vec4 manifoldPoint4D(vec2 uv, float t, vec2 mouse, out float W, out float fringe, out float env) {
+  float u = uv.x * TAU;
+  float v = uv.y * TAU;
+
+  vec2 phaseP = vec2(sin(u), sin(v)) * 2.0;
+  W = wignerField(phaseP, t, mouse, env, fringe);
+
+  // Expanded Radii for full-viewport presence
+  float r1 = 2.35 + 0.22 * W;
+  float r2 = 2.15 + 0.12 * fringe * env;
+
+  vec4 p4 = vec4(
+    r1 * cos(u),
+    r1 * sin(u),
+    r2 * cos(v),
+    r2 * sin(v)
+  );
+
+  float hyperTwist = 0.945 * sin(u * 2.0 + v * 3.0 + t * 0.2);
+  p4 = rotateXW(p4, t * 0.10 + hyperTwist);
+  p4 = rotateYZ(p4, t * 0.08 + mouse.x * 1.2);
+  p4 = rotateZW(p4, t * 0.05 + mouse.y * 1.2);
+
+  return p4;
+}
+
+vec3 project4DTo3D(vec4 p4, float distance) {
+  float w = distance - p4.w;
+  return p4.xyz / max(w, 0.001);
+}
+
+vec3 getNormal(vec2 uv, float t, vec2 mouse) {
+  float e = 0.001;
+  float dummyW, dummyF, dummyE;
+
+  vec4 p  = manifoldPoint4D(uv, t, mouse, dummyW, dummyF, dummyE);
+  vec4 px = manifoldPoint4D(uv + vec2(e, 0.0), t, mouse, dummyW, dummyF, dummyE);
+  vec4 py = manifoldPoint4D(uv + vec2(0.0, e), t, mouse, dummyW, dummyF, dummyE);
+
+  vec3 p3  = project4DTo3D(p, 3.0);
+  vec3 px3 = project4DTo3D(px, 3.0);
+  vec3 py3 = project4DTo3D(py, 3.0);
+
+  return normalize(cross(px3 - p3, py3 - p3));
+}
+
+// ------------------------------------------------------------
+// MAIN RENDER LOOP
+// ------------------------------------------------------------
+
+void main() {
+  vec2 uv = vUv;
+  vec2 screen = (uv * 2.0 - 1.0) * vec2(u_resolution.x / u_resolution.y, 1.0);
+  vec2 mouse = (u_mouse / u_resolution) * 2.0 - 1.0;
+  float t = u_time;
+
+  float bestDepth = 1000.0;
+  vec3 bestP = vec3(0.0);
+  vec3 bestN = vec3(0.0);
+  float bestW = 0.0, bestF = 0.0, bestE = 0.0;
+  float hit = 0.0;
+
+  // 2D Radial Spiral Search for seamless manifold coverage
+  for (int j = 0; j < 48; j++) {
+    float fj = float(j) / 47.0;
+    float angle = fj * TAU * 6.0;
+    float rad = sqrt(fj) * 0.45;
+    vec2 suv = fract(uv + vec2(cos(angle), sin(angle)) * rad);
+
+    // Newton-Raphson UV relaxation step
+    for (int step = 0; step < 2; step++) {
+      float W, F, E;
+      vec4 p4 = manifoldPoint4D(suv, t, mouse, W, F, E);
+      vec3 p3 = project4DTo3D(p4, 3.0);
+
+      vec2 proj = p3.xy / (p3.z + 2.4) * 3.4;
+      vec2 err = proj - screen;
+
+      suv -= err * 0.07;
+    }
+
+    float W, F, E;
+    vec4 p4 = manifoldPoint4D(suv, t, mouse, W, F, E);
+    vec3 p3 = project4DTo3D(p4, 3.0);
+
+    float z = p3.z + 2.4;
+    vec2 proj = p3.xy / z * 3.4; // Magnified projection scale
+    float d = length(proj - screen);
+    float depth = z + d * 4.0;
+
+    if (d < 0.095 && depth < bestDepth) {
+      bestDepth = depth;
+      bestP = p3;
+      bestW = W;
+      bestF = F;
+      bestE = E;
+      bestN = getNormal(suv, t, mouse);
+      hit = 1.0 - d / 0.095;
+    }
+  }
+
+  // Pure dark void background
+  vec3 col = vec3(0.0);
+
+  if (hit > 0.0) {
+    vec3 n = normalize(bestN);
+    vec3 lightDir = normalize(vec3(0.5 + sin(t * 0.2), 0.8, 1.2));
+    vec3 viewDir = normalize(vec3(-bestP.xy, 2.5));
+
+    float diff = max(dot(n, lightDir), 0.0);
+    float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 2.5);
+    float spec = pow(max(dot(reflect(-lightDir, n), viewDir), 0.0), 20.0);
+
+    vec3 surfCol = spectralDispersion(bestW * 0.3 + t * 0.05, bestF * 2.0);
+
+    // The held note made visible: the zero-nodes and fringes (the
+    // interference itself) glow brighter as the swell builds.
+    float zeroNode = exp(-abs(bestW) * 28.0) * bestE;
+    vec3 nodeGlow = spectralDispersion(t * 0.08, 2.5) * zeroNode * (0.7 + 0.9 * u_swell);
+
+    float fringeGlow = exp(-abs(bestF) * 5.0) * bestE;
+
+    vec3 lighting = vec3(0.20) + diff * vec3(0.75) + rim * vec3(0.55) + spec * vec3(0.9);
+    vec3 surface = (surfCol * lighting + nodeGlow + fringeGlow * (0.35 + 0.4 * u_swell)) * hit;
+
+    col = surface;
+    col += rim * spectralDispersion(n.z + t * 0.05, 1.2) * (0.35 + 0.3 * u_strike) * hit;
+  }
+
+  // Tonemapping & Post-processing
+  col = 1.0 - exp(-col * 2.5);
+  col = pow(col, vec3(0.85));
+
+  vec2 vig = uv * (1.0 - uv.yx);
+  col *= 0.85 + 0.15 * pow(16.0 * vig.x * vig.y, 0.15);
+
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+// ---------------------------------------------------------------------------
+// ScrnSvr embodiment bridge (emission only; a no-op in a plain browser).
+// The sound is the cat state played as an instrument:
+//  - strike   touch-down: a dark skin struck — the two lobes ring D, the
+//             interference between them rings the A below
+//  - bow      while held, a Dm9 chord is bowed in one voice at a time; the
+//             longer you hold, the fuller it grows (depth = swell)
+//  - fringe   dragging across the interference bands plays each band you
+//             cross (the same fringe phase the shader draws)
+//  - collapse lifting after a long hold lets the state collapse: a low gong
+//  - breath   = the swell itself, so the drone underneath (and the hand)
+//               rises while held and settles after
+// ---------------------------------------------------------------------------
+let wgSwell = 0;          // 0..1 hold envelope
+let wgStrike = 0;         // visual pulse
+let wgHeld = false;
+let wgHoldStart = 0;
+let wgNextBow = 0;
+let wgBowK = 0;
+let wgBand = null;
+let wgLastMs = null;
+let wgLastX = 0.5, wgLastY = 0.5;
+const WG_BOW_FIRST = 0.7, WG_BOW_EVERY = 1.3, WG_BOW_N = 6;
+
+function wgEmit(type, payload) {
+  if (window.Sanctum) Sanctum.emit(type, payload);
+}
+
+function wgBegin(px, py) {
+  if (wgHeld) return;
+  wgHeld = true;
+  wgHoldStart = millis() / 1000;
+  wgNextBow = wgHoldStart + WG_BOW_FIRST;
+  wgBowK = 0;
+  wgBand = null;
+  wgStrike = 1;
+  wgLastX = px / width; wgLastY = py / height;
+  wgEmit('touch.begin', { x: wgLastX, y: wgLastY });
+  wgEmit('structure.event', { kind: 'strike', x: wgLastX, y: wgLastY });
+}
+
+function wgEnd() {
+  if (!wgHeld) return;
+  wgHeld = false;
+  const held = millis() / 1000 - wgHoldStart;
+  wgEmit('touch.end', {});
+  if (held >= 1.2) wgEmit('structure.event', { kind: 'collapse', held, depth: wgSwell, x: wgLastX });
+}
+
+function wgUpdate(mx, my) {
+  const ms = millis();
+  const dt = wgLastMs === null ? 0 : Math.min((ms - wgLastMs) / 1000, 0.1);
+  wgLastMs = ms;
+  const t = ms / 1000;
+  // Hold envelope: a slow bow-like rise, a longer settle.
+  if (wgHeld) wgSwell += (1 - wgSwell) * (1 - Math.exp(-dt / 2.4));
+  else wgSwell *= Math.exp(-dt / 3.2);
+  wgStrike *= Math.exp(-dt / 0.22);
+  if (!window.Sanctum) return;
+
+  // Idle, the drone breathes with the lobes' own drift (sin(t*0.2)); the
+  // hold swell takes over from there.
+  const idle = 0.5 + 0.5 * Math.sin(t * 0.2);
+  Sanctum.emit('system.phase', { breath: 0.12 * idle + 0.88 * wgSwell, touching: wgHeld ? 1 : 0 });
+
+  if (!wgHeld) return;
+  if (t >= wgNextBow) {
+    const k = wgBowK < WG_BOW_N ? wgBowK : 2 + ((wgBowK - WG_BOW_N) % (WG_BOW_N - 2));
+    Sanctum.emit('structure.event', { kind: 'bow', idx: k + 0.5, depth: wgSwell, side: wgBowK % 2 });
+    wgBowK++;
+    wgNextBow += WG_BOW_EVERY;
+  }
+  // The interference band under the finger: the shader's own fringe phase
+  // (freq * y + phase) evaluated at the touch point in phase space.
+  const mxN = mx / width * 2 - 1;
+  const myN = (height - my) / height * 2 - 1;
+  const separation = 1.25 + 0.18 * Math.sin(t * 0.2) + mxN * 0.3;
+  const freq = 8.0 + separation * 3.8 + 0.5 * Math.sin(t * 0.08);
+  const phase = t * 0.22 + mxN * 1.8;
+  const band = Math.floor((freq * myN * 2.0 + phase) / Math.PI);
+  if (wgBand !== null && band !== wgBand) {
+    const i = ((band % 12) + 12) % 12;
+    Sanctum.emit('structure.event', { kind: 'fringe', i: i + 0.5, x: mx / width });
+  }
+  wgBand = band;
+}
+
+function setup() {
+  createCanvas(windowWidth, windowHeight, WEBGL);
+  pixelDensity(windowWidth <= 280 ? 3 : 2); // sharper gallery-tile preview
+  noStroke();
+  sh = createShader(vert, frag);
+}
+
+function draw() {
+  shader(sh);
+
+  let mx = width * 0.5;
+  let my = height * 0.5;
+
+  if (touches.length > 0) {
+    mx = touches[0].x;
+    my = touches[0].y;
+  } else if (mouseIsPressed || (mouseX !== 0 && mouseY !== 0)) {
+    mx = mouseX;
+    my = mouseY;
+  }
+
+  wgUpdate(mx, my);
+
+  sh.setUniform("u_resolution", [width, height]);
+  sh.setUniform("u_mouse", [mx, height - my]);
+  sh.setUniform("u_time", millis() / 1000);
+  sh.setUniform("u_swell", wgSwell);
+  sh.setUniform("u_strike", wgStrike);
+
+  rect(-width / 2, -height / 2, width, height);
+}
+
+function windowResized() {
+  resizeCanvas(windowWidth, windowHeight);
+}
+
+// Browsers replay a tap as mouse events afterwards; ignore those so a tap
+// strikes once.
+let wgLastTouchMs = -1e9;
+
+function touchStarted() {
+  wgLastTouchMs = millis();
+  if (touches.length > 0) wgBegin(touches[0].x, touches[0].y);
+}
+
+function touchMoved() {
+  if (touches.length > 0) {
+    wgLastX = touches[0].x / width; wgLastY = touches[0].y / height;
+    wgEmit('touch.move', { x: wgLastX, y: wgLastY });
+  }
+  return false;
+}
+
+function touchEnded() {
+  wgLastTouchMs = millis();
+  if (touches.length === 0) wgEnd();
+}
+
+function mousePressed() {
+  if (touches.length === 0 && millis() - wgLastTouchMs > 800) wgBegin(mouseX, mouseY);
+}
+
+function mouseReleased() {
+  if (touches.length === 0 && millis() - wgLastTouchMs > 800) wgEnd();
+}
+  </script>
+</body>
+</html>

@@ -12,81 +12,281 @@
 <body>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.9.3/lib/p5.min.js"></script>
   <script>
-    let step = 10; // Grid spacing
+    // Reference width: a portrait phone fullscreen (~430px wide).
+    // Pixel values below are in "reference pixels" at that width — we
+    // apply scale() so any canvas renders like that fullscreen view
+    // scaled to fit the canvas width.
+    const REF = 430;
+
+    let step = 10; // Grid spacing (reference pixels)
     let time = 0;
     let waveFactor = 0.035;
-    let cx = 0; 
+
+    let cx = 0;
     let cy = 0;
     let targetCx = 0;
     let targetCy = 0;
     let followMouse = false;
 
+    let dvdX = 0;
+    let dvdY = 0;
+    let dvdVX = 1.6;
+    let dvdVY = 1.2;
+    // True in a gallery tile, which shows only the middle square of the
+    // frame (see fitTileCanvas).
+    let inTile = false;
+
+    // ScrnSvr embodiment bridge bookkeeping (emission only): bubble-pop
+    // probes. Seven finger-relative points sample the SAME wave field that
+    // draws the circles; when a circle under the hand crests its inflation
+    // peak (was rising, now falling, well inflated), it pops. Size = the
+    // circle's drawn radius at that spot. The elastic center chasing the
+    // finger keeps the local field churning: drags fizz, a held touch
+    // blubs occasionally, rest is silent. Refractories: 150ms per probe,
+    // 45ms global. Silent seeding avoids a first-frame burst.
+    const CI_PROBES = [[0, 0], [20, 0], [-20, 0], [0, 20], [0, -20], [28, 28], [-28, -28]];
+    let ciPrev = new Array(CI_PROBES.length).fill(0);
+    let ciRising = new Array(CI_PROBES.length).fill(false);
+    let ciSeeded = false;
+    let ciLastPop = new Array(CI_PROBES.length).fill(-1e9);
+    let ciLastPopGlobal = -1e9;
+    function ciFract(v) { return v - Math.floor(v); }
+
+    // Gallery tile (windowWidth <= 280): draw the fullscreen frame itself, at
+    // the phone's screen size, then shrink it to the tile's width and center
+    // it, so the tile shows the middle of the frame as the thumbnail does.
+    // The 1px strokes are screen pixels, so drawing at tile size left them
+    // ~2.3x too thick relative to the piece. Margin (not top) so the app's
+    // own centering CSS, if it ever attaches, overrides this instead of
+    // stacking with it.
+    function fitTileCanvas(cnv) {
+      const tileW = windowWidth;
+      const tileH = document.documentElement.clientHeight || windowHeight;
+      const h = Math.round(tileW * height / width);
+      cnv.elt.style.width = tileW + 'px';
+      cnv.elt.style.height = h + 'px';
+      cnv.elt.style.marginTop = Math.round((tileH - h) / 2) + 'px';
+    }
+
     function setup() {
-      createCanvas(windowWidth, windowHeight);
+      if (windowWidth <= 280) {
+        inTile = true;
+        const sw = (window.screen && screen.width) || 393;
+        const sh = (window.screen && screen.height) || 852;
+        fitTileCanvas(createCanvas(Math.min(sw, sh), Math.max(sw, sh)));
+      } else {
+        createCanvas(windowWidth, windowHeight);
+      }
+
       noFill();
       colorMode(HSB, 360, 100, 100, 100);
+
       strokeWeight(1);
+      background(0);
+
+      dvdX = random(-REF / 4, REF / 4);
+      dvdY = random(-REF / 4, REF / 4);
     }
 
     function draw() {
-      // Transparent fill for smooth trails
+      // trail fade adapts to mode (in screen-pixel space, before scale)
       noStroke();
-      fill(0, 0, 0, 15);
+      fill(0, 0, 0, 15); // black fade
       rect(0, 0, width, height);
-      
-      strokeWeight(1); // Reset stroke for drawing
+
+      const s = width / REF;
+
+      push();
       translate(width / 2, height / 2);
-      
-      // ... rest of your code
-      // If not interacting, orbit the center
+      scale(s);
+      strokeWeight(1 / s); // keep stroke at ~1 screen pixel
+
+      // DVD screensaver-style bouncing center
       if (!followMouse) {
-        targetCx = 200 * sin(time * 0.3);
-        targetCy = 200 * cos(time * 0.2);
+        updateDvdCenter();
+        targetCx = dvdX;
+        targetCy = dvdY;
       }
-      
-      // Smooth transition toward target (either orbit or touch point)
+
       cx = lerp(cx, targetCx, 0.05);
       cy = lerp(cy, targetCy, 0.05);
-      
+
+      // ScrnSvr embodiment bridge: breath is the wave phase at the field's
+      // center (sin(time), ~5.2s cycle); tether is the elastic stretch
+      // between the finger and the lagging center — the felt core of this
+      // piece's interaction. No-op outside the app.
+      if (window.Sanctum) Sanctum.emit('system.phase', {
+        breath: 0.5 + 0.5 * sin(time),
+        touching: followMouse ? 1 : 0,
+        tether: Math.min(1, dist(cx, cy, targetCx, targetCy) / (REF * 0.5))
+      });
+
+      // Bubble-pop probes (see bookkeeping above).
+      if (window.Sanctum) {
+        const ciNow = millis();
+        for (let pi = 0; pi < CI_PROBES.length; pi++) {
+          const px = targetCx + CI_PROBES[pi][0];
+          const py = targetCy + CI_PROBES[pi][1];
+          const pd = dist(px, py, cx, cy) + 0.0001;
+          const w = sin(pd * waveFactor + time) * cos(px * waveFactor + py * waveFactor);
+          const rising = w > ciPrev[pi];
+          if (ciSeeded && followMouse && !rising && ciRising[pi] && ciPrev[pi] > 0.25
+              && ciNow - ciLastPop[pi] > 150 && ciNow - ciLastPopGlobal > 45) {
+            ciLastPop[pi] = ciNow;
+            ciLastPopGlobal = ciNow;
+            const radius = map(ciPrev[pi], -1, 1, 2, 20) + 5 * sin(time + pd * 0.01);
+            const sz = constrain((radius - 2) / 23, 0, 1);
+            const pv = ciFract(px * 0.173 + py * 0.211 + time * 1.7);
+            const sx = constrain((px * s + width / 2) / width, 0, 1);
+            // The wandering heart conducts: the center's horizontal position
+            // tilts the pool up to two pentatonic degrees darker or brighter
+            // — size still picks the note, the harmony re-centers under it.
+            const tp = constrain((cx / (REF * 0.5) + 1) / 2, 0, 1);
+            const shift = Math.floor(tp * 4.999) - 2;
+            const gIdx = Math.max(0, Math.min(9, Math.floor(sz * 9.99) + shift));
+            Sanctum.emit('structure.event', { kind: 'pop', sz: sz, pv: pv, x: sx, gi: gIdx / 9 });
+            // Spontaneous dyads (~28% of pops, a decimal band): a soft
+            // companion two pool-steps deeper, 45ms behind the pop.
+            const hv = ciFract(px * 0.311 + time * 2.3);
+            if (hv > 0.72) {
+              setTimeout(() => {
+                if (window.Sanctum) Sanctum.emit('structure.event', { kind: 'popHarm', gi: Math.min(9, gIdx + 2) / 9, x: sx, sz: sz });
+              }, 45);
+            }
+          }
+          ciRising[pi] = rising;
+          ciPrev[pi] = w;
+        }
+        ciSeeded = true;
+      }
+
       let hueShift = (time * 30) % 360;
-      
-      for (let x = -width / 2; x < width / 2; x += step) {
-        for (let y = -height / 2; y < height / 2; y += step) {
+
+      // Iterate over the visible canvas in reference coordinates
+      const halfW = (width / 2) / s;
+      const halfH = (height / 2) / s;
+
+      // Run one step past the right edge (as the rows do past the bottom)
+      // so the last column sits on the edge, like the first one does.
+      for (let x = -halfW; x < halfW + step; x += step) {
+        for (
+          let y = -halfH;
+          y < halfH + step * 3;
+          y += step
+        ) {
           let d = dist(x, y, cx, cy) + 0.0001;
-          let wave = sin(d * waveFactor + time) * cos(x * waveFactor + y * waveFactor);
-          let hue = (map(wave, -1, 1, 0, 360) + hueShift) % 360;
+
+          let wave =
+            sin(d * waveFactor + time) *
+            cos(x * waveFactor + y * waveFactor);
+
+          let hue =
+            (map(wave, -1, 1, 0, 360) + hueShift) % 360;
+
           stroke(hue, 100, 100, 80);
-          let radius = map(wave, -1, 1, 2, 20) + 5 * sin(time + d * 0.01);
+
+          let radius =
+            map(wave, -1, 1, 2, 20) +
+            5 * sin(time + d * 0.01);
+
           ellipse(x, y, radius);
         }
       }
-      
+
+      pop();
+
       time += 0.02;
     }
 
-    function touchMoved() {
-      targetCx = mouseX - width / 2;
-      targetCy = mouseY - height / 2;
-      followMouse = true;
-      return false; // Prevent default touch behavior
+    function updateDvdCenter() {
+      dvdX += dvdVX;
+      dvdY += dvdVY;
+
+      const s = width / REF;
+      let marginX = (width / 2) / s - 80;
+      // A tile shows only the frame's middle square, so bounce off its top
+      // and bottom as off its sides.
+      let marginY = ((inTile ? width : height) / 2) / s - 80;
+
+      if (dvdX > marginX || dvdX < -marginX) {
+        dvdVX *= -1;
+        dvdX = constrain(dvdX, -marginX, marginX);
+        // ScrnSvr embodiment bridge: the wandering center touching an edge is
+        // this piece's discrete organic event.
+        if (window.Sanctum) Sanctum.emit('structure.event', { kind: 'bounce', x: (dvdX * s + width / 2) / width, y: (dvdY * s + height / 2) / height, axis: 0 });
+      }
+
+      if (dvdY > marginY || dvdY < -marginY) {
+        dvdVY *= -1;
+        dvdY = constrain(dvdY, -marginY, marginY);
+        if (window.Sanctum) Sanctum.emit('structure.event', { kind: 'bounce', x: (dvdX * s + width / 2) / width, y: (dvdY * s + height / 2) / height, axis: 1 });
+      }
     }
 
-    function mouseMoved() {
-      targetCx = mouseX - width / 2;
-      targetCy = mouseY - height / 2;
+    function pointerToTarget() {
+      const s = width / REF;
+      targetCx = (mouseX - width / 2) / s;
+      targetCy = (mouseY - height / 2) / s;
+      if (window.Sanctum) Sanctum.emit('touch.move', { x: mouseX / width, y: mouseY / height });
+    }
+
+    function touchStarted() {
+      pointerToTarget();
       followMouse = true;
+      if (window.Sanctum && touches.length) Sanctum.emit('touch.begin', { x: touches[0].x / width, y: touches[0].y / height });
+      return false;
+    }
+
+    function touchMoved() {
+      pointerToTarget();
+      followMouse = true;
+      return false;
     }
 
     function touchEnded() {
       followMouse = false;
+
+      // resume DVD motion from current touch position
+      dvdX = targetCx;
+      dvdY = targetCy;
+
+      if (window.Sanctum && touches.length === 0) Sanctum.emit('touch.end', {});
+      return false;
+    }
+
+    function mousePressed() {
+      pointerToTarget();
+      followMouse = true;
+    }
+
+    function mouseMoved() {
+      pointerToTarget();
+      followMouse = true;
+    }
+
+    function mouseDragged() {
+      pointerToTarget();
+      followMouse = true;
     }
 
     function mouseReleased() {
       followMouse = false;
+
+      // resume DVD motion from current interaction position
+      dvdX = targetCx;
+      dvdY = targetCy;
     }
 
     function windowResized() {
       resizeCanvas(windowWidth, windowHeight);
+
+      const s = width / REF;
+      const halfW = (width / 2) / s;
+      const halfH = (height / 2) / s;
+      dvdX = constrain(dvdX, -halfW + 80, halfW - 80);
+      dvdY = constrain(dvdY, -halfH + 80, halfH - 80);
+
+      background(0);
     }
   </script>
 </body>

@@ -9,7 +9,8 @@
     "preview": "npm run build && wrangler dev",
     "astro": "astro",
     "generate-types": "wrangler types",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "sync-artworks": "node scripts/sync-artworks.mjs"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^13.1.6",

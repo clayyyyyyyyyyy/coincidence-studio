@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+  <title>DNA</title>
+  <style>
+    html,body{ margin:0; padding:0; background:#000; height:100%; overflow:hidden; overscroll-behavior:none; touch-action:none; }
+    canvas{ display:block; touch-action:none; }
+  </style>
+</head>
+<body>
+  <script src="https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js"></script>
+  <script>
+// =======================
+// DNA — full version (card-safe, no offscreen buffer)
+// =======================
+//
+// Touch is the hand on the molecule:
+//  - touch      pinches the base pairs under your finger apart; let go and
+//               they snap back together
+//  - hold       the opening widens into a bubble, like DNA being read
+//  - drag up/down  the fork travels with you and unzips the ladder, which
+//               zips shut again behind you, from the edges inward
+//  - drag sideways twists the helix in your fingers; flick it and it keeps
+//               spinning, then settles back to its own pace
+// Which gap opens follows the finger: the left half opens the left ladder
+// and the right half opens the right one, while the middle opens both.
+//
+// Sound (ScrnSvr embodiment bridge; emission only, a no-op in a browser):
+// every rung is a base pair (A, C, G or T) from a fixed sequence, so the
+// molecule carries the same genome on every visit.
+//  - read     a rung parting plays the base it exposes, so unzipping reads
+//             the sequence aloud (a held bubble reads outward both ways)
+//  - pair     a rung snapping shut clicks its complement, so re-zipping
+//             patters back from the edges inward
+//  - turn     twisting by hand winds a soft ratchet, one click a half turn
+//  - breath   how far the molecule is open, plus spin: the drone swells
+
+let angle = 0;       // helix twist (radians)
+let hue = 0;         // colour phase (degrees), always integrated: never jumps
+let hueExt = 0;      // the edge extensions' colour phase
+let dnaStrands = [];
+let colorOffsets = [];
+
+let baseSpacing = 150;
+
+const N_RUNGS = 100;
+const IDLE_SPIN = 1.65;     // rad/s: the original resting pace
+const IDLE_HUE = 33;        // deg/s
+const TWIST_GAIN = 1 / 60;  // rad of twist per px dragged sideways
+
+let spinVel = 0;            // extra twist velocity from the hand (rad/s)
+let forks = new Map();      // pointerId -> fork
+let open = [new Float32Array(N_RUNGS), new Float32Array(N_RUNGS)]; // per ladder (left/right), per rung, 0..1
+let lastMs = null;
+
+// The genome: a fixed base per rung per ladder (0 A, 1 C, 2 G, 3 T).
+const BASES = [new Uint8Array(N_RUNGS), new Uint8Array(N_RUNGS)];
+(function () {
+  let a = 0x2f6b1d3; // mulberry32, fixed seed
+  const rnd = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  for (let c = 0; c < 2; c++) for (let i = 0; i < N_RUNGS; i++) BASES[c][i] = Math.floor(rnd() * 4);
+})();
+let parted = [new Uint8Array(N_RUNGS), new Uint8Array(N_RUNGS)]; // rung currently read open
+let handTwist = 0;   // twist put in by the hand (for the ratchet)
+let ratchetRef = 0;  // twist at the last click: the next one needs a full half turn from here
+
+function dnaEmit(type, payload) {
+  if (window.Sanctum) Sanctum.emit(type, payload);
+}
+
+// ---- Detect square/small canvases typical of gallery cards
+function isCardCanvas() {
+  const w = windowWidth, h = windowHeight, ar = w / h, area = w * h;
+  const squareish = ar > 0.85 && ar < 1.15;
+  return squareish && Math.max(w, h) <= 520 && area <= 260000;
+}
+
+// Emulate iPhone-portrait aspect *inside a square card* by stretching Y
+const PORTRAIT_AR = 390 / 844;   // ≈0.462 (w/h). Inverse is ≈2.164.
+
+// Gallery tile: draw the full phone frame and let the tile shrink it, so the
+// preview matches the thumbnail instead of showing a zoomed-in middle.
+const IS_TILE = () => window.innerWidth <= 280;
+
+function setup() {
+  if (IS_TILE()) {
+    createCanvas(screen.width, screen.height, WEBGL);
+    pixelDensity(3);
+  } else {
+    createCanvas(windowWidth, windowHeight, WEBGL);
+  }
+  colorMode(HSB, 360, 100, 100);
+  noFill();
+
+  for (let i = 0; i < 3; i++) {
+    dnaStrands.push({
+      offsetX: (i - 1) * baseSpacing,
+      phaseOffset: random(TWO_PI),
+      colorSpeed: random(0.2, 0.4),
+      wavelength: random(0.2, 0.3),
+      radius: random(25, 35),
+      dnaLength: height * 1.5
+    });
+    colorOffsets.push(i * 120); // 0°, 120°, 240°
+  }
+
+  const c = document.querySelector('canvas');
+  c.addEventListener('pointerdown', onDown, { passive: false });
+  window.addEventListener('pointermove', onMove, { passive: false });
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+}
+
+// ------------------------------------------------------------------ touch
+function rungAt(sy) {
+  const L = dnaStrands[0].dnaLength;
+  return ((sy - height / 2) + L / 2) / L * (N_RUNGS - 1);
+}
+
+function onDown(e) {
+  e.preventDefault();
+  const now = performance.now() / 1000;
+  forks.set(e.pointerId, { x: e.clientX, y: e.clientY, t0: now, env: 0.45, lastX: e.clientX, lastT: now, vel: 0 });
+  if (forks.size === 1) {
+    spinVel *= 0.3; // catching it slows a spin
+    dnaEmit('touch.begin', { x: e.clientX / width, y: e.clientY / height });
+  }
+}
+
+function onMove(e) {
+  const f = forks.get(e.pointerId);
+  if (!f) return;
+  e.preventDefault();
+  const now = performance.now() / 1000;
+  const dx = e.clientX - f.lastX;
+  const dt = Math.max(now - f.lastT, 1 / 240);
+  // Sideways motion twists the helix directly, under the finger.
+  angle += dx * TWIST_GAIN;
+  handTwist += dx * TWIST_GAIN;
+  const v = dx * TWIST_GAIN / dt;
+  f.vel += (v - f.vel) * Math.min(1, dt / 0.06);
+  f.x = e.clientX; f.y = e.clientY;
+  f.lastX = e.clientX; f.lastT = now;
+  if (f === forks.values().next().value) dnaEmit('touch.move', { x: f.x / width, y: f.y / height });
+}
+
+function onUp(e) {
+  const f = forks.get(e.pointerId);
+  if (!f) return;
+  forks.delete(e.pointerId);
+  // A flick keeps spinning (only if the finger was still moving at release).
+  const still = performance.now() / 1000 - f.lastT > 0.08;
+  if (!still) spinVel = constrain(spinVel + f.vel, -30, 30);
+  if (forks.size === 0) dnaEmit('touch.end', {});
+}
+
+// ------------------------------------------------------------------ physics
+function step(dt) {
+  const now = performance.now() / 1000;
+  // Held forks grow: the opening deepens and the bubble widens.
+  forks.forEach((f) => {
+    f.env += (1 - f.env) * (1 - Math.exp(-dt / 1.6));
+    if (now - f.lastT > 0.05) f.vel *= Math.exp(-dt / 0.05);
+  });
+
+  const cx = [width / 2 - baseSpacing / 2, width / 2 + baseSpacing / 2];
+  for (let col = 0; col < 2; col++) {
+    const o = open[col];
+    for (let i = 0; i < N_RUNGS; i++) {
+      let target = 0;
+      forks.forEach((f) => {
+        const held = Math.min((now - f.t0) / 3, 1);
+        const rad = 2.2 + 8 * held;                 // bubble half-width in rungs
+        const di = (i - rungAt(f.y)) / rad;
+        const gL = Math.exp(-Math.pow((f.x - cx[0]) / 110, 2));
+        const gR = Math.exp(-Math.pow((f.x - cx[1]) / 110, 2));
+        const w = (col === 0 ? gL : gR) / Math.max(gL, gR, 1e-6);
+        target = Math.max(target, f.env * Math.exp(-di * di) * w);
+      });
+      if (target > o[i]) {
+        o[i] += (target - o[i]) * (1 - Math.exp(-dt / 0.07)); // unzipping is quick
+      } else {
+        o[i] = Math.max(target, o[i] - dt * 1.5);             // re-pairing runs edges-first
+        if (o[i] < 0.1 && target < 0.1) o[i] = 0;             // and snaps shut
+      }
+      if (!parted[col][i] && o[i] > 0.3) {
+        parted[col][i] = 1;
+        let depth = 0;
+        forks.forEach((f) => { depth = Math.max(depth, f.env); });
+        dnaEmit('structure.event', { kind: 'read', idx: col * 4 + BASES[col][i] + 0.5, col, depth, i });
+      } else if (parted[col][i] && o[i] === 0) {
+        parted[col][i] = 0;
+        dnaEmit('structure.event', { kind: 'pair', idx: col * 4 + (3 - BASES[col][i]) + 0.5, col, i });
+      }
+    }
+  }
+
+  // The spin settles back to the molecule's own pace.
+  spinVel *= Math.exp(-dt / 1.4);
+  handTwist += spinVel * dt;
+  // The ratchet: one click per half turn the hand winds in, either way.
+  // (measured from the last click, not from fixed notches, so a resting
+  // finger's jitter around a notch can't click back and forth every frame)
+  if (Math.abs(handTwist - ratchetRef) >= Math.PI) {
+    ratchetRef += Math.sign(handTwist - ratchetRef) * Math.PI;
+    let hv = Math.abs(spinVel);
+    forks.forEach((f) => { hv = Math.max(hv, Math.abs(f.vel)); });
+    dnaEmit('structure.event', { kind: 'turn', speed: hv });
+  }
+  angle += (IDLE_SPIN + spinVel) * dt;
+  const dh = (IDLE_HUE + Math.abs(spinVel) * 8) * dt;
+  hue = (hue + dh) % 360;
+  hueExt = (hueExt + dh + 60 * dt) % 360; // the edges run a little ahead, as before
+
+  if (window.Sanctum) {
+    // How open the molecule is (the on-screen rungs), plus the hand's spin.
+    let sum = 0;
+    for (let i = 17; i < 83; i++) sum += open[0][i] + open[1][i];
+    const openness = Math.min(sum / 24, 1);
+    const idle = 0.5 + 0.5 * Math.sin(now * 0.25);
+    const breath = Math.min(1, 0.1 * idle + 0.65 * openness + 0.25 * Math.min(Math.abs(spinVel) / 15, 1));
+    Sanctum.emit('system.phase', { breath, touching: forks.size ? 1 : 0 });
+  }
+}
+
+// ------------------------------------------------------------------ draw
+// All lines go out as one batched shape (twice the frame rate). The gallery
+// preview swaps in p5 1.4.2, which can't colour each line of a batch, so it
+// draws them one by one instead.
+let BATCH = true;
+function seg(h, s, ax, ay, az, bx, by, bz) {
+  stroke(h, s, 100);
+  if (BATCH) { vertex(ax, ay, az); vertex(bx, by, bz); }
+  else line(ax, ay, az, bx, by, bz);
+}
+
+function draw() {
+  BATCH = parseFloat(p5.prototype.VERSION) >= 1.6;
+  const IS_CARD = isCardCanvas();
+  background(0);
+
+  const ms = millis();
+  const dt = lastMs === null ? 1 / 60 : Math.min((ms - lastMs) / 1000, 0.1);
+  lastMs = ms;
+
+  // Tiny prewarm so first captured frame isn't sparse (card only)
+  if (IS_CARD && frameCount === 1 && angle < 0.5) angle = 0.9;
+
+  step(dt);
+
+  // Slightly thicker lines in cards to survive downsampling
+  if (IS_CARD) strokeWeight(Math.max(1, Math.round(Math.min(width, height) / 260)));
+  else strokeWeight(1);
+
+  const n = N_RUNGS;
+  const oL = open[0], oR = open[1];
+  const BULGE = 46;
+
+  if (IS_CARD) {
+    push();
+    const yStretch = 1 / PORTRAIT_AR; // ≈2.164
+    const fit = 0.88;
+    scale(fit, fit * yStretch, fit);
+  }
+
+  if (BATCH) beginShape(LINES);
+  for (let i = 0; i < n; i++) {
+    // helix positions of the three strands at this rung; open gaps push
+    // their strands apart
+    const shift = [-oL[i] * BULGE * 0.5, (oL[i] - oR[i]) * BULGE * 0.5, oR[i] * BULGE * 0.5];
+    const P = [];
+    for (let s = 0; s < 3; s++) {
+      const st = dnaStrands[s];
+      const y = map(i, 0, n - 1, -st.dnaLength / 2, st.dnaLength / 2);
+      const t = angle + i * 0.3 + st.phaseOffset;
+      const r = st.radius + sin(angle * st.wavelength + i * 0.15) * 10;
+      P.push([sin(t) * r + st.offsetX + shift[s], y, cos(t) * r]);
+    }
+
+    for (let j = 0; j < 2; j++) {
+      const waveAngle = angle * 2 + i * 0.1 + j;
+      const yOff = sin(waveAngle) * 10;
+      const zOff = cos(waveAngle) * 10;
+      const ax = P[j][0], ay = P[j][1] + yOff, az = P[j][2] + zOff;
+      const bx = P[j + 1][0], by = P[j + 1][1] - yOff, bz = P[j + 1][2] - zOff;
+      const h = (hue + colorOffsets[j] + i * 10 * dnaStrands[j].colorSpeed) % 360;
+      const o = (j === 0 ? oL : oR)[i];
+      if (o <= 0.001) {
+        seg(h, 100, ax, ay, az, bx, by, bz);
+      } else {
+        // the pair parts: two half-rungs pull back toward their strands,
+        // their open ends paling and curling out of the plane
+        const frac = 0.5 * (1 - 0.6 * o);
+        const curl = o * 26 * (sin(i * 1.7 + j * 2.3) > 0 ? 1 : -1);
+        const lift = o * 7;
+        const sat = 100 - 40 * o;
+        seg(h, sat, ax, ay, az, ax + (bx - ax) * frac, ay + (by - ay) * frac - lift, az + (bz - az) * frac + curl);
+        seg(h, sat, bx, by, bz, bx + (ax - bx) * frac, by + (ay - by) * frac + lift, bz + (az - bz) * frac - curl);
+      }
+    }
+
+    // Edge extensions
+    const extWave = angle * 2 + i * 0.2;
+    const extY = sin(extWave) * 10;
+    const extZ = cos(extWave) * 10;
+    const he = (hueExt + i * 10) % 360;
+    seg(he, 100, P[0][0] - baseSpacing, P[0][1] + extY, P[0][2] + extZ, P[0][0], P[0][1] - extY, P[0][2] - extZ);
+    seg(he, 100, P[2][0], P[2][1] + extY, P[2][2] + extZ, P[2][0] + baseSpacing, P[2][1] - extY, P[2][2] - extZ);
+  }
+  if (BATCH) endShape();
+
+  if (IS_CARD) pop(); // close card-only transform
+}
+
+function windowResized() {
+  if (IS_TILE()) return;
+  resizeCanvas(windowWidth, windowHeight);
+}
+  </script>
+</body>
+</html>

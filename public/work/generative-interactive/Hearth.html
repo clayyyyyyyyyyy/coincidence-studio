@@ -12,6 +12,10 @@
 <body>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.9.3/lib/p5.min.js"></script>
   <script>
+    // Reference width (~portrait phone fullscreen). Any canvas renders
+    // like that view scaled to fit width.
+    const REF = 430;
+
     let particles = [];
     let symmetry = 6;
     let t = 0;
@@ -36,7 +40,13 @@
       background(0, 0.1); // ghostly trail persistence
 
       translate(width / 2, height / 2);
+      scale(width / REF);
       t += 0.025; // slightly slower evolution = smoother
+
+      // ScrnSvr embodiment bridge: breath follows the attractor's slowest
+      // parameter cycle (sin(t*0.3), ~14s); energy is the touch influence
+      // that stirs the flame. No-op outside the app.
+      if (window.Sanctum) Sanctum.emit('system.phase', { breath: 0.5 + 0.5 * sin(t * 0.3), energy: Math.min(1, touchInfluence) });
 
       for (let p of particles) {
         p.update();
@@ -110,7 +120,7 @@
             20 * sin(this.hueSeed * 0.05 + t * 0.4) +
             15 * sin(i * 0.5 + t * 0.3);
 
-          let centerHeat = map(distFromCenter, 0, width * 0.4, -30, 0);
+          let centerHeat = map(distFromCenter, 0, REF * 0.4, -30, 0);
           let flameHue = (baseHue + hueMod + centerHeat + 360) % 360;
 
           fill(flameHue, 90, brightness, alpha);
@@ -122,10 +132,21 @@
       }
     }
 
+    function touchStarted() {
+      if (window.Sanctum && touches.length) Sanctum.emit('touch.begin', { x: touches[0].x / width, y: touches[0].y / height });
+      return false;
+    }
+
     function touchMoved() {
       let dx = abs(mouseX - pmouseX);
       let dy = abs(mouseY - pmouseY);
       touchInfluence = (dx + dy) / 150.0;
+      if (window.Sanctum) Sanctum.emit('touch.move', { x: mouseX / width, y: mouseY / height });
+      return false;
+    }
+
+    function touchEnded() {
+      if (window.Sanctum && touches.length === 0) Sanctum.emit('touch.end', {});
       return false;
     }
 

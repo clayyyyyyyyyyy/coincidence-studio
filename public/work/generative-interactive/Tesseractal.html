@@ -26,34 +26,64 @@
 
     let mobileMode = false; // when true, use original constants on mobile
 
+    // ScrnSvr embodiment bridge bookkeeping (emission only). The 16 vertices
+    // form 4 groups by their (w,z) signs; each group's rotated 4D coordinate
+    // is w' = sw*d*cos(angle) - sz*d*sin(angle) — analytic in the master
+    // angle. A group crossing w' = 0 is the moment the structure turns
+    // itself inside-out there: beamUp when it emerges (crossing upward),
+    // beamDown when it recedes. A w' maximum is the group lunging at the
+    // viewer (4D perspective bloom): a deep whoom. spd is the smoothed
+    // rotation velocity — the very thing touch injects — normalized 0..1.
+    // The groups form two anti-phase twin pairs (g2 = -g1, g3 = -g0): when
+    // one crosses the membrane its twin crosses the opposite way at the
+    // same instant — the inside-out swap. Both fire: each membrane moment
+    // is a two-note dyad (emerging beamUp + receding beamDown together).
+    const TT_GROUPS = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+    let ttPrevW = [0, 0, 0, 0];
+    let ttPrevRising = [false, false, false, false];
+    let ttSeeded = false;
+    let ttPrevAngle = 0;
+    let ttAngVel = 0;
+    let ttLastBeam = [-1e9, -1e9, -1e9, -1e9];
+    let ttLastBloom = -1e9;
+    // Time: every eighth of a turn of the 4D rotation is a beat. At rest
+    // it is silent (the clock tick read as a metronome); while you spin
+    // it the beat becomes an organ ostinato ('arp': A minor, F, C, G, four
+    // notes a chord, one chord per quarter turn), so its tempo is your
+    // spin. Each lunge ('organ') sounds the current chord on full organ.
+    let ttPrevK = null;
+
     function isMobilePortrait() {
       // Heuristic: narrow, taller-than-wide viewports behave like the original
       return (windowWidth <= 520) && (windowHeight >= windowWidth);
     }
 
     function applyParamsForMode(){
-      if (mobileMode) {
-        // ORIGINAL mobile behavior (same geometry as your first version)
-        maxD  = 120;
-        projA = 120;
-        projB = 200;
-      } else {
-        // Desktop / large screens: scale up while keeping proportions tasteful
-        const s = Math.min(windowWidth, windowHeight);
-        maxD  = Math.max(60, Math.floor(s * 0.30)); // approx 30% of the short edge
-        projA = maxD * 1.0;
-        projB = Math.max(160, maxD * 1.7);          // keep a safe distance from singularity
-      }
+      // Always use REF (mobile) values; scale(s) in draw() handles canvas size.
+      maxD  = 120;
+      projA = 120;
+      projB = 200;
     }
 
     function setup() {
       mobileMode = isMobilePortrait();
-      createCanvas(windowWidth, windowHeight, WEBGL);
-      // Match device default on mobile; cap for perf on desktop
-      if (mobileMode) {
-        pixelDensity(window.devicePixelRatio || 1);
+      if (windowWidth <= 280) {
+        // Gallery tile: draw the fullscreen frame itself, at the phone's
+        // screen size and density, and let the tile's CSS shrink it to fit.
+        // WebGL stroke widths are in screen pixels, so drawing at tile size
+        // left the 1px lines more than twice as thick relative to the piece.
+        const sw = (window.screen && screen.width) || 393;
+        const sh = (window.screen && screen.height) || 852;
+        createCanvas(Math.min(sw, sh), Math.max(sw, sh), WEBGL);
+        pixelDensity(3);
+        setAttributes('antialias', true);
       } else {
-        pixelDensity(Math.min(2, window.devicePixelRatio || 1));
+        createCanvas(windowWidth, windowHeight, WEBGL);
+        if (mobileMode) {
+          pixelDensity(window.devicePixelRatio || 1);
+        } else {
+          pixelDensity(Math.min(2, window.devicePixelRatio || 1));
+        }
       }
       colorMode(HSB, 255);
       strokeCap(ROUND);
@@ -74,6 +104,12 @@
         strokeWeight(constrain(w * 0.0018, 0.6, 2.0));
       }
 
+      push();
+      // Width-based scaling: any canvas renders like the phone-fullscreen
+      // view scaled to fit width.
+      const s = width / 430;
+      scale(s);
+
       // Scene rotation
       rotateX(angle * 0.25);
       rotateY(angle * 0.5);
@@ -82,11 +118,66 @@
 
       // Fractal tesseracts from center
       drawFractalTesseract(0, 0, 0, maxD, 2);
+      pop();
 
       angle += 0.01; // continuous animation
+
+      // ScrnSvr embodiment bridge: breath is how fast you're spinning it
+      // (spd below), so the organ under the piece swells with the spin and
+      // settles back to near-silence at rest. No-op outside the app.
+      if (window.Sanctum) {
+        // Rotation velocity (rad/s), smoothed; rest is ~0.6, spins reach 6+.
+        ttAngVel = ttAngVel + ((angle - ttPrevAngle) * 60 - ttAngVel) * 0.15;
+        ttPrevAngle = angle;
+        const spd = Math.max(0, Math.min(1, (ttAngVel - 0.6) / 5.4));
+        Sanctum.emit('system.phase', { breath: spd, touching: touchMovedFlag ? 1 : 0 });
+        const ttNow = millis();
+
+        const ttK = Math.floor(angle / (Math.PI / 8));
+        const ttChord = ((Math.floor(ttK / 4) % 4) + 4) % 4;
+        if (ttPrevK !== null && ttK !== ttPrevK) {
+          const step = ((ttK % 4) + 4) % 4;
+          if (touchMovedFlag) Sanctum.emit('structure.event', { kind: 'arp', ai: (ttChord * 4 + step + 0.5) / 15, v: step === 0 ? 1 : 0.6, spd: spd });
+        }
+        ttPrevK = ttK;
+
+        for (let g = 0; g < 4; g++) {
+          const wg = TT_GROUPS[g][0] * maxD * Math.cos(angle) - TT_GROUPS[g][1] * maxD * Math.sin(angle);
+          const rising = wg > ttPrevW[g];
+          // Touch-gated: the strings only sound under a hand. Trackers keep
+          // running so a new touch never opens on a first-frame burst.
+          if (ttSeeded && touchMovedFlag) {
+            // Membrane crossing: the group passes w' = 0 — a pluck. The
+            // finger's height frets the neck: three frets per string
+            // (screen bottom = open, top = highest), so gesture paths
+            // become melodies. gf indexes string×fret into the profile's
+            // 12-note pitch set.
+            if ((ttPrevW[g] <= 0) !== (wg <= 0) && ttNow - ttLastBeam[g] > 200) {
+              ttLastBeam[g] = ttNow;
+              const fret = Math.max(0, Math.min(2, Math.floor((1 - mouseY / height) * 3)));
+              Sanctum.emit('structure.event', {
+                kind: wg > ttPrevW[g] ? 'beamUp' : 'beamDown',
+                g: g, gp: g / 3, gf: (g * 3 + fret) / 11, spd: spd
+              });
+            }
+            // Bloom: w' crests near its max — the group lunges at the viewer.
+            if (!rising && ttPrevRising[g] && ttPrevW[g] > maxD * 1.2 && ttNow - ttLastBloom > 500) {
+              ttLastBloom = ttNow;
+              Sanctum.emit('structure.event', { kind: 'bloom', g: g, gp: g / 3, spd: spd });
+              Sanctum.emit('structure.event', { kind: 'organ', ch: (ttChord + 0.5) / 3, spd: spd });
+            }
+          }
+          ttPrevRising[g] = rising;
+          ttPrevW[g] = wg;
+        }
+        ttSeeded = true;
+      }
     }
 
     // Touch/mouse drag (same feel as original)
+    function touchStarted() {
+      if (window.Sanctum && touches.length) Sanctum.emit('touch.begin', { x: touches[0].x / width, y: touches[0].y / height });
+    }
     function touchMoved() {
       const dx = mouseX - lastTouchX;
       const dy = mouseY - lastTouchY;
@@ -94,11 +185,16 @@
       lastTouchX = mouseX;
       lastTouchY = mouseY;
       touchMovedFlag = true;
+      if (window.Sanctum) Sanctum.emit('touch.move', { x: mouseX / width, y: mouseY / height });
       return false;
     }
     function mouseDragged(){ return touchMoved(); }
     function mousePressed(){ lastTouchX = mouseX; lastTouchY = mouseY; }
-    function touchEnded(){ touchMovedFlag = false; }
+    function mouseReleased(){ touchMovedFlag = false; }
+    function touchEnded(){
+      touchMovedFlag = false;
+      if (window.Sanctum && touches.length === 0) Sanctum.emit('touch.end', {});
+    }
 
     function drawFractalTesseract(x, y, z, d, depth) {
       if (depth === 0) return;

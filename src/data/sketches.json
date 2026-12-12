@@ -1,0 +1,116 @@
+[
+  {
+    "slug": "hidden-message",
+    "file": "HiddenMessage",
+    "title": "Hidden Message",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "beziorb",
+    "file": "Beziorb",
+    "title": "Beziorb",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "ellery",
+    "file": "Ellery",
+    "title": "Ellery",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "circles",
+    "file": "Circles",
+    "title": "Circles",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "hearth",
+    "file": "Hearth",
+    "title": "Hearth",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "mobius",
+    "file": "Mobius",
+    "title": "mobius",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "hypertorus",
+    "file": "Hypertorus",
+    "title": "Hypertorus",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "julia",
+    "file": "Julia",
+    "title": "Julia",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "lightspeed",
+    "file": "Lightspeed",
+    "title": "Lightspeed",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "portiere",
+    "file": "Portiere",
+    "title": "Portiere",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "puddle",
+    "file": "Puddle",
+    "title": "Puddle",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "swirl",
+    "file": "Swirl",
+    "title": "Swirl",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "tesseractal",
+    "file": "Tesseractal",
+    "title": "Tesseractal",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "oil",
+    "file": "Oil",
+    "title": "Oil",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "hive",
+    "file": "Hive",
+    "title": "Hive",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "gyroid",
+    "file": "Gyroid",
+    "title": "Gyroid",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "superposition",
+    "file": "Superposition",
+    "title": "Superposition",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "dna",
+    "file": "DNA",
+    "title": "DNA",
+    "source": "scrnsvr"
+  },
+  {
+    "slug": "eigenfield",
+    "file": "Eigenfield",
+    "title": "Eigenfield",
+    "source": "local"
+  }
+]

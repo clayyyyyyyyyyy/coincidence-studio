@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<style>
+*{margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none}
+canvas{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+var canvas=document.getElementById("c"),gl=canvas.getContext("webgl",{antialias:false,alpha:false,preserveDrawingBuffer:false});
+if(!gl){gl=canvas.getContext("experimental-webgl",{antialias:false,alpha:false});}
+
+var W=1,H=1,dpr=Math.min(2,window.devicePixelRatio||1);
+
+var lastPointerX=0,lastPointerY=0;
+var pointerVX=0,pointerVY=0;
+var flowMomentum=0,pressureMemory=0,stillness=0,pointerDown=0,burst=0;
+var interactionX=0.5,interactionY=0.5;
+var lastTime=0,dt=16;
+var primaryId=null;
+
+// Multi-touch: the first finger drives the primary fold above, exactly as a
+// single touch always has. Each further finger (up to EXTRA) folds the oil
+// around itself with the same momentum/pressure/stillness physics, and
+// relaxes in place when it lifts. An extra slot at rest contributes nothing,
+// so the untouched piece looks as it always has.
+var EXTRA=4;
+var extras=[];
+for(var xi=0;xi<EXTRA;xi++)extras.push({id:null,down:0,x:0.5,y:0.5,lastX:0,lastY:0,vx:0,vy:0,momentum:0,pressure:0,still:0,burst:0});
+var xPtrData=new Float32Array(EXTRA*2),xVelData=new Float32Array(EXTRA*2),xStateData=new Float32Array(EXTRA*4),xStillData=new Float32Array(EXTRA);
+
+// ScrnSvr embodiment bridge bookkeeping (emission only): five virtual tape
+// loops with incommensurate periods — the Music for Airports mechanism.
+// Each loop holds one note of the choir; the loops spin forever, but only
+// sound while a finger is down (touching opens the mixer). Their overlaps
+// compose the symphony; nothing ever repeats. Pressure thresholds bloom
+// bass notes underneath as the hold deepens.
+var OIL_LOOPS=[6.4,8.1,10.7,13.9,17.3];
+var oilPrevPhase=[0,0,0,0,0];
+var oilDeepArmed=[true,true];
+
+function resize(){
+  W=window.innerWidth||document.documentElement.clientWidth||canvas.clientWidth;
+  H=window.innerHeight||document.documentElement.clientHeight||canvas.clientHeight;
+  if(W<1)W=1;if(H<1)H=1;
+  // The framing is height-based, so in the square gallery tile the piece
+  // showed twice the area it does fullscreen. At tile size, render the
+  // fullscreen phone frame (same aspect, same pixel count) and let the tile
+  // crop it to the middle, as the thumbnail is. The negative top margin
+  // centers the tall frame in the tile (the app's own centering CSS doesn't
+  // reliably attach; when it does, its margin rule overrides this one).
+  var marginTop="";
+  if(W<=280){
+    var tileH=document.documentElement.clientHeight||H;
+    var sw=(window.screen&&screen.width)||393,sh=(window.screen&&screen.height)||852;
+    H=Math.round(W*Math.max(sh,sw)/Math.min(sh,sw));
+    dpr=Math.min(5,(Math.min(sw,sh)*Math.min(2,window.devicePixelRatio||2))/W);
+    marginTop=Math.round((tileH-H)/2)+"px";
+  }
+  canvas.width=W*dpr;
+  canvas.height=H*dpr;
+  canvas.style.width=W+"px";
+  canvas.style.height=H+"px";
+  canvas.style.marginTop=marginTop;
+  gl.viewport(0,0,canvas.width,canvas.height);
+}
+
+var vert=`
+attribute vec2 a_pos;
+varying vec2 vTexCoord;
+void main(){
+  vTexCoord=a_pos*0.5+0.5;
+  gl_Position=vec4(a_pos,0.0,1.0);
+}
+`;
+
+var frag=`
+precision highp float;
+
+varying vec2 vTexCoord;
+uniform vec2 u_resolution;
+uniform float u_time;
+uniform vec2 u_pointer;
+uniform vec2 u_velocity;
+uniform float u_pointerDown;
+uniform float u_burst;
+uniform float u_momentum;
+uniform float u_pressure;
+uniform float u_stillness;
+#define EXTRA 4
+uniform vec2 u_xPtr[EXTRA];
+uniform vec2 u_xVel[EXTRA];
+uniform vec4 u_xState[EXTRA]; // down, burst, momentum, pressure
+uniform float u_xStill[EXTRA];
+
+#define TAU 6.28318530718
+
+float hash21(vec2 p){
+  return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);
+}
+
+float noise(vec2 p){
+  vec2 i=floor(p);
+  vec2 f=fract(p);
+  float a=hash21(i);
+  float b=hash21(i+vec2(1.0,0.0));
+  float c=hash21(i+vec2(0.0,1.0));
+  float d=hash21(i+vec2(1.0,1.0));
+  vec2 u=f*f*(3.0-2.0*f);
+  return mix(a,b,u.x)+(c-a)*u.y*(1.0-u.x)+(d-b)*u.x*u.y;
+}
+
+mat2 rot(float a){
+  float c=cos(a),s=sin(a);
+  return mat2(c,-s,s,c);
+}
+
+float softSign(float x){
+  return x/(1.0+abs(x));
+}
+
+float fbm(vec2 p){
+  float v=0.0;
+  float a=0.5;
+  for(int i=0;i<6;i++){
+    v+=a*noise(p);
+    p=rot(0.45)*p*2.03+vec2(0.18,-0.14);
+    a*=0.5;
+  }
+  return v;
+}
+
+vec2 sovereignFlow(vec2 p,float time){
+  vec2 q=p;
+  vec2 acc=vec2(0.0);
+  for(float i=1.0;i<=6.0;i+=1.0){
+    q+=sin(q.yx*i+time*(0.15+0.03*i))/i;
+    acc+=vec2(sin(q.y*1.65+i+time*0.22),cos(q.x*1.48-i-time*0.19))/i;
+  }
+  return acc;
+}
+
+float sovereignBody(vec2 p,float time){
+  vec2 q1=p;
+  vec2 q2=rot(0.78)*p*1.35+vec2(1.6,-0.75);
+  vec2 q3=rot(-0.62)*p*2.05+vec2(-1.05,1.15);
+  for(float i=1.0;i<=6.0;i+=1.0){
+    q1+=sin(q1.yx*i+time*(0.18+0.02*i))/i;
+    q2+=sin(q2.yx*(i+0.7)-time*(0.145+0.018*i))/i;
+    q3+=sin(q3.yx*(i+1.4)+time*(0.118+0.021*i))/i;
+  }
+  float t1=1.0/(0.23+length(q1));
+  float t2=1.0/(0.31+length(q2));
+  float t3=1.0/(0.40+length(q3));
+  float veil=fbm(p*2.7+vec2(time*0.04,-time*0.05))*0.66;
+  return t1*1.24+t2*0.84+t3*0.48+veil*0.34;
+}
+
+float field(vec2 p,float time){
+  vec2 f1=sovereignFlow(p*1.2,time);
+  float b1=sovereignBody(p+f1*0.05,time);
+  return b1+0.11*sin(length(p)*8.0-time*0.7);
+}
+
+vec3 oilPalette(float phase){
+  vec3 c1=vec3(0.96,0.22,0.04);
+  vec3 c2=vec3(1.00,0.76,0.05);
+  vec3 c3=vec3(0.20,0.95,0.25);
+  vec3 c4=vec3(0.03,0.62,1.00);
+  vec3 c5=vec3(0.28,0.12,0.98);
+  vec3 c6=vec3(1.00,0.10,0.74);
+  vec3 col=vec3(0.0);
+  col+=c1*pow(0.5+0.5*cos(TAU*(phase+0.00)),10.0);
+  col+=c2*pow(0.5+0.5*cos(TAU*(phase+0.13)),10.0);
+  col+=c3*pow(0.5+0.5*cos(TAU*(phase+0.29)),10.0);
+  col+=c4*pow(0.5+0.5*cos(TAU*(phase+0.47)),10.0);
+  col+=c5*pow(0.5+0.5*cos(TAU*(phase+0.66)),10.0);
+  col+=c6*pow(0.5+0.5*cos(TAU*(phase+0.83)),10.0);
+  return col;
+}
+
+vec3 holographicPalette(float phase,float tilt,float energy){
+  vec3 a=oilPalette(phase);
+  vec3 b=oilPalette(phase+0.17+tilt*0.15);
+  vec3 c=oilPalette(phase-0.11-tilt*0.08);
+  float softEnergy=energy/(1.0+energy*1.35);
+  vec3 col=a*0.62+b*0.28+c*0.18;
+  col+=vec3(1.0,0.85,1.1)*pow(max(softEnergy,0.0),2.0)*0.07;
+  return col;
+}
+
+vec3 compressHighlights(vec3 c){
+  return c/(1.0+c*0.85);
+}
+
+vec2 topologicalFold(vec2 p,vec2 pointer,vec2 vel,float momentum,float pressure,float down,float still,float time){
+  vec2 rel=p-pointer;
+  float r=length(rel)+0.00001;
+  float a=atan(rel.y,rel.x);
+  float speed=length(vel);
+  vec2 dir=speed>0.0001?normalize(vel):vec2(1.0,0.0);
+  vec2 perp=vec2(-dir.y,dir.x);
+  float along=dot(rel,dir);
+  float across=dot(rel,perp);
+  float near=exp(-r*2.2);
+  float mid=exp(-r*1.25);
+  float far=exp(-r*0.55);
+  float coreRadius=0.125;
+  float coreFade=smoothstep(coreRadius*0.52,coreRadius*1.9,r);
+  float twist=near*(momentum*1.25+pressure*0.52+down*0.12)+far*still*0.10*sin(a*2.0+time*0.55);
+  float foldBand=exp(-abs(across)*1.8)*exp(-abs(along)*0.62);
+  float signedTurn=softSign(across*2.6)*foldBand*(momentum*0.58+pressure*0.20);
+  a+=(twist+signedTurn)*coreFade;
+  float pinch=mid*(pressure*0.16+down*0.05);
+  float throat=near*pressure*0.07;
+  float rFold=r;
+  rFold*=(1.0-pinch);
+  rFold=mix(rFold,0.11+(rFold*rFold)/(rFold+0.24),throat);
+  rFold+=along*foldBand*momentum*0.022;
+  vec2 polarFolded=pointer+vec2(cos(a),sin(a))*rFold;
+  vec2 safeRel=rel/(r+0.12);
+  vec2 coreFolded=pointer+rel*(1.0-0.12*pressure-0.05*down)+dir*mid*momentum*0.018-safeRel*pressure*0.006;
+  return mix(coreFolded,polarFolded,coreFade);
+}
+
+void main(){
+  vec2 uv=vTexCoord;
+  vec2 p=uv*2.0-1.0;
+  p.x*=u_resolution.x/u_resolution.y;
+  vec2 pointer=u_pointer*2.0-1.0;
+  pointer.x*=u_resolution.x/u_resolution.y;
+  vec2 vel=vec2(u_velocity.x,-u_velocity.y);
+  float speed=length(vel);
+  vec2 dir=speed>0.0001?normalize(vel):vec2(1.0,0.0);
+  vec2 perp=vec2(-dir.y,dir.x);
+  float time=u_time*0.42;
+  vec2 rel=p-pointer;
+  float d=length(rel);
+  float near=exp(-d*2.2);
+  float mid=exp(-d*1.2);
+  float far=exp(-d*0.55);
+  float along=dot(rel,dir);
+  float across=dot(rel,perp);
+  vec2 baseP=p+sovereignFlow(p*1.55,time)*0.08;
+  // Extra fingers fold first, then the primary fold works on the result.
+  // Their glow, swell and phase terms all scale with their own activity, so
+  // a resting slot is skipped and leaves the picture untouched.
+  vec2 foldedP=baseP;
+  float xPresence=0.0,xBody=0.0,xPhase=0.0;
+  for(int i=0;i<EXTRA;i++){
+    vec4 st=u_xState[i];
+    float xStill=u_xStill[i];
+    if(st.x+st.y+st.z+st.w+xStill<0.001)continue;
+    vec2 xp=u_xPtr[i]*2.0-1.0;
+    xp.x*=u_resolution.x/u_resolution.y;
+    vec2 xv=vec2(u_xVel[i].x,-u_xVel[i].y);
+    vec2 xd=length(xv)>0.0001?normalize(xv):vec2(1.0,0.0);
+    vec2 xr=p-xp;
+    float xDist=length(xr);
+    float xNear=exp(-xDist*2.2),xMid=exp(-xDist*1.2),xFar=exp(-xDist*0.55);
+    float xAlong=dot(xr,xd),xAcross=dot(xr,vec2(-xd.y,xd.x));
+    foldedP=topologicalFold(foldedP,xp,xv,st.z,st.w,st.x,xStill,time);
+    foldedP+=xd*xFar*st.z*0.018;
+    float xBand=exp(-abs(xAcross)*2.0)*exp(-abs(xAlong)*0.68);
+    float xLevel=clamp(st.z*2.0+st.w*2.0+st.x+st.y*3.0,0.0,1.0);
+    xPresence=max(xPresence,max(xNear,xBand*(0.42+st.z*0.32))*xLevel);
+    xBody+=xMid*smoothstep(0.04,0.16,xDist)*(st.w*0.32+st.x*0.04);
+    float xFade=smoothstep(0.05,0.17,xDist);
+    xPhase+=xFade*xNear*(st.z*0.30+st.w*0.14)*sin(atan(xr.y,xr.x)*2.0-xAlong*3.6+time*0.62)
+           +xFade*xBand*(st.z*0.20+st.w*0.12)*sin(xAcross*9.0+time*0.35)
+           +xNear*st.w*0.10*cos(xDist*9.5-time*0.40)
+           +st.y*xNear*0.15;
+  }
+  foldedP=topologicalFold(foldedP,pointer,vel,u_momentum,u_pressure,u_pointerDown,u_stillness,time);
+  foldedP+=dir*far*(0.008+u_momentum*0.018);
+  float body=field(foldedP,time);
+  float foldBand=exp(-abs(across)*2.0)*exp(-abs(along)*0.68);
+  float foldPresence=max(max(near,foldBand*(0.42+u_momentum*0.32)),xPresence);
+  float coreBodyFade=smoothstep(0.04,0.16,d);
+  body+=mid*coreBodyFade*(u_pressure*0.32+u_pointerDown*0.04)+xBody;
+  float shell=smoothstep(0.90,1.68,body);
+  float shell2=smoothstep(1.40,2.28,body);
+  float shell3=smoothstep(2.04,3.02,body);
+  vec2 px=1.0/u_resolution;
+  float bx1=field(foldedP+vec2(px.x*2.0,0.0),time);
+  float bx2=field(foldedP-vec2(px.x*2.0,0.0),time);
+  float by1=field(foldedP+vec2(0.0,px.y*2.0),time);
+  float by2=field(foldedP-vec2(0.0,px.y*2.0),time);
+  vec2 grad=vec2(bx1-bx2,by1-by2);
+  float edge=length(grad);
+  vec3 n=normalize(vec3(-grad.x*1.55,-grad.y*1.55,1.0));
+  float fres=pow(1.0-max(dot(n,vec3(0.0,0.0,1.0)),0.0),2.8);
+  float angular=atan(rel.y,rel.x);
+  float centerPhaseFade=smoothstep(0.05,0.17,d);
+  float phaseTwist=centerPhaseFade*near*(u_momentum*0.30+u_pressure*0.14)*sin(angular*2.0-along*3.6+time*0.62);
+  float phaseFlip=centerPhaseFade*foldBand*(u_momentum*0.20+u_pressure*0.12)*sin(across*9.0+time*0.35);
+  float phaseThroat=near*u_pressure*0.10*cos(d*9.5-time*0.40);
+  float phaseBreath=far*u_stillness*0.06*sin(angular*3.0+time*0.44);
+  float foldStrain=length(foldedP-baseP);
+  float directionalIridescence=dot(normalize(grad+0.0001),dir)*0.5+0.5;
+  float phase=body*1.24+fres*0.25+sin(length(foldedP)*6.2-time*0.40)*0.06+phaseTwist+phaseFlip+phaseThroat+phaseBreath+foldStrain*1.00+directionalIridescence*0.18+u_burst*near*0.15+xPhase;
+  float rawSpectralEnergy=foldPresence*(0.44+u_momentum*0.52+u_pressure*0.30)+fres*0.24+edge*0.045+u_burst*0.10;
+  float spectralEnergy=rawSpectralEnergy/(1.0+rawSpectralEnergy*0.9);
+  float tilt=directionalIridescence*2.0-1.0+softSign(along*1.5)*foldBand*0.6;
+  float splitA=0.06+spectralEnergy*0.10;
+  float splitB=0.045+spectralEnergy*0.08;
+  float splitC=0.025+foldStrain*0.06;
+  vec3 col=holographicPalette(phase,tilt,spectralEnergy);
+  col*=0.16+0.70*shell;
+  col+=holographicPalette(phase+splitA,tilt+0.4,spectralEnergy)*shell2*0.26;
+  col+=holographicPalette(phase-splitB,tilt-0.35,spectralEnergy)*shell3*0.15;
+  col+=holographicPalette(phase+splitC+fres*0.08,-tilt,spectralEnergy)*edge*0.055;
+  col+=vec3(1.0,0.95,1.08)*fres*(0.045+foldPresence*0.02);
+  col+=oilPalette(phase+0.22+tilt*0.06)*foldPresence*0.028;
+  col+=vec3(0.8,0.95,1.2)*pow(fres,3.0)*0.05;
+  col=compressHighlights(col);
+  vec3 bg=vec3(0.005,0.007,0.014);
+  float presence=clamp(shell*0.88+shell2*0.38+shell3*0.18+edge*0.10,0.0,1.0);
+  vec3 finalCol=mix(bg,col,presence);
+  float vignette=smoothstep(1.45,0.26,length((uv-0.5)*vec2(1.02,1.02)));
+  finalCol*=vignette;
+  finalCol=pow(max(finalCol,0.0),vec3(1.05));
+  gl_FragColor=vec4(finalCol,1.0);
+}
+`;
+
+function makeShader(vsrc,fsrc){
+  var vs=gl.createShader(gl.VERTEX_SHADER);
+  gl.shaderSource(vs,vsrc);gl.compileShader(vs);
+  if(!gl.getShaderParameter(vs,gl.COMPILE_STATUS)){console.error("VS:",gl.getShaderInfoLog(vs));}
+  var fs=gl.createShader(gl.FRAGMENT_SHADER);
+  gl.shaderSource(fs,fsrc);gl.compileShader(fs);
+  if(!gl.getShaderParameter(fs,gl.COMPILE_STATUS)){console.error("FS:",gl.getShaderInfoLog(fs));}
+  var pg=gl.createProgram();
+  gl.attachShader(pg,vs);gl.attachShader(pg,fs);gl.linkProgram(pg);
+  if(!gl.getProgramParameter(pg,gl.LINK_STATUS)){console.error("Link:",gl.getProgramInfoLog(pg));}
+  return pg;
+}
+
+var prog=makeShader(vert,frag);
+var aPos=gl.getAttribLocation(prog,"a_pos");
+
+var uRes=gl.getUniformLocation(prog,"u_resolution");
+var uTime=gl.getUniformLocation(prog,"u_time");
+var uPointer=gl.getUniformLocation(prog,"u_pointer");
+var uVelocity=gl.getUniformLocation(prog,"u_velocity");
+var uPointerDown=gl.getUniformLocation(prog,"u_pointerDown");
+var uBurst=gl.getUniformLocation(prog,"u_burst");
+var uMomentum=gl.getUniformLocation(prog,"u_momentum");
+var uPressure=gl.getUniformLocation(prog,"u_pressure");
+var uStillness=gl.getUniformLocation(prog,"u_stillness");
+var uXPtr=gl.getUniformLocation(prog,"u_xPtr");
+var uXVel=gl.getUniformLocation(prog,"u_xVel");
+var uXState=gl.getUniformLocation(prog,"u_xState");
+var uXStill=gl.getUniformLocation(prog,"u_xStill");
+
+var quad=gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER,quad);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+
+function lerp(a,b,t){return a+(b-a)*t;}
+function clamp(x,lo,hi){return x<lo?lo:x>hi?hi:x;}
+
+resize();
+window.addEventListener("resize",resize);
+
+function frame(now){
+  requestAnimationFrame(frame);
+  dt=lastTime?now-lastTime:16;
+  if(dt<1)dt=1;if(dt>100)dt=100;
+  lastTime=now;
+  var sec=now*0.001;
+
+  var targetVX=0,targetVY=0;
+  if(pointerDown>0.5){
+    targetVX=(interactionX*W-lastPointerX)/Math.max(1,dt);
+    targetVY=(interactionY*H-lastPointerY)/Math.max(1,dt);
+  }
+  var smoothing=pointerDown>0.5?0.082:0.16;
+  pointerVX=lerp(pointerVX,targetVX*60,smoothing);
+  pointerVY=lerp(pointerVY,targetVY*60,smoothing);
+  if(Math.abs(pointerVX)<0.01)pointerVX=0;
+  if(Math.abs(pointerVY)<0.01)pointerVY=0;
+
+  var speed=Math.sqrt(pointerVX*pointerVX+pointerVY*pointerVY);
+  flowMomentum=lerp(flowMomentum,pointerDown>0.5?(speed*0.0035+0.14):0,pointerDown>0.5?0.04:0.10);
+  pressureMemory=lerp(pressureMemory,pointerDown>0.5?Math.min(1,0.12+pressureMemory*1.012):0,pointerDown>0.5?0.045:0.10);
+  var motionStill=clamp(1-speed*0.02,0,1);
+  stillness=lerp(stillness,pointerDown>0.5?motionStill:0,pointerDown>0.5?0.08:0.10);
+  burst=lerp(burst,0,pointerDown>0.5?0.08:0.18);
+  if(burst<0.001)burst=0;
+
+  lastPointerX=interactionX*W;
+  lastPointerY=interactionY*H;
+
+  // Extra fingers: the same physics as the primary fold above.
+  var anyDown=pointerDown>0.5,maxPressure=pressureMemory,maxPressureX=interactionX,maxMomentum=flowMomentum;
+  for(var i=0;i<EXTRA;i++){
+    var f=extras[i],held=f.down>0.5;
+    var tvx=held?(f.x*W-f.lastX)/Math.max(1,dt):0,tvy=held?(f.y*H-f.lastY)/Math.max(1,dt):0;
+    f.vx=lerp(f.vx,tvx*60,held?0.082:0.16);
+    f.vy=lerp(f.vy,tvy*60,held?0.082:0.16);
+    if(Math.abs(f.vx)<0.01)f.vx=0;
+    if(Math.abs(f.vy)<0.01)f.vy=0;
+    var fs=Math.sqrt(f.vx*f.vx+f.vy*f.vy);
+    f.momentum=lerp(f.momentum,held?(fs*0.0035+0.14):0,held?0.04:0.10);
+    f.pressure=lerp(f.pressure,held?Math.min(1,0.12+f.pressure*1.012):0,held?0.045:0.10);
+    f.still=lerp(f.still,held?clamp(1-fs*0.02,0,1):0,held?0.08:0.10);
+    f.burst=lerp(f.burst,0,held?0.08:0.18);
+    if(f.burst<0.001)f.burst=0;
+    if(!held){
+      if(f.momentum<0.001)f.momentum=0;
+      if(f.pressure<0.001)f.pressure=0;
+      if(f.still<0.001)f.still=0;
+    }
+    f.lastX=f.x*W;f.lastY=f.y*H;
+    xPtrData[i*2]=f.x;xPtrData[i*2+1]=1.0-f.y;
+    xVelData[i*2]=f.vx;xVelData[i*2+1]=f.vy;
+    xStateData[i*4]=f.down;xStateData[i*4+1]=f.burst;xStateData[i*4+2]=f.momentum;xStateData[i*4+3]=f.pressure;
+    xStillData[i]=f.still;
+    if(held)anyDown=true;
+    if(f.pressure>maxPressure){maxPressure=f.pressure;maxPressureX=f.x;}
+    if(f.momentum>maxMomentum)maxMomentum=f.momentum;
+  }
+
+  // ScrnSvr embodiment bridge: breath matches the field's radial ripple
+  // (sin(time*0.7) at the shader's 0.42x time scale, ~21s); energy/pressure
+  // are the flow state the shader folds around. No-op outside the app.
+  if(window.Sanctum)Sanctum.emit('system.phase',{breath:0.5+0.5*Math.sin(sec*0.294),energy:Math.min(1,maxMomentum),pressure:maxPressure,touching:anyDown?1:0});
+
+  // Tape loops + pressure blooms (see bookkeeping above).
+  if(window.Sanctum){
+    for(var k=0;k<5;k++){
+      var ph=sec%OIL_LOOPS[k];
+      if(anyDown&&ph<oilPrevPhase[k]){
+        Sanctum.emit('structure.event',{kind:'loop',li:k/4});
+      }
+      oilPrevPhase[k]=ph;
+    }
+    if(anyDown){
+      if(oilDeepArmed[0]&&maxPressure>0.35){oilDeepArmed[0]=false;Sanctum.emit('structure.event',{kind:'deepen',level:0,x:maxPressureX});}
+      if(oilDeepArmed[1]&&maxPressure>0.7){oilDeepArmed[1]=false;Sanctum.emit('structure.event',{kind:'deepen',level:1,x:maxPressureX});}
+    }
+    if(maxPressure<0.25)oilDeepArmed[0]=true;
+    if(maxPressure<0.6)oilDeepArmed[1]=true;
+  }
+
+  gl.useProgram(prog);
+  gl.uniform2f(uRes,W*dpr,H*dpr);
+  gl.uniform1f(uTime,sec);
+  gl.uniform2f(uPointer,interactionX,1.0-interactionY);
+  gl.uniform2f(uVelocity,pointerVX,pointerVY);
+  gl.uniform1f(uPointerDown,pointerDown);
+  gl.uniform1f(uBurst,burst);
+  gl.uniform1f(uMomentum,flowMomentum);
+  gl.uniform1f(uPressure,pressureMemory);
+  gl.uniform1f(uStillness,stillness);
+  gl.uniform2fv(uXPtr,xPtrData);
+  gl.uniform2fv(uXVel,xVelData);
+  gl.uniform4fv(uXState,xStateData);
+  gl.uniform1fv(uXStill,xStillData);
+
+  gl.bindBuffer(gl.ARRAY_BUFFER,quad);
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos,2,gl.FLOAT,false,0,0);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+}
+
+function fingersDown(){
+  var n=pointerDown>0.5?1:0;
+  for(var i=0;i<EXTRA;i++)if(extras[i].down>0.5)n++;
+  return n;
+}
+function extraFor(id){
+  for(var i=0;i<EXTRA;i++)if(extras[i].id===id)return extras[i];
+  return null;
+}
+// The finger whose position the bridge reports: the primary while it's
+// held, else the first held extra.
+function leadPoint(){
+  if(pointerDown>0.5)return {x:interactionX,y:interactionY};
+  for(var i=0;i<EXTRA;i++)if(extras[i].down>0.5)return {x:extras[i].x,y:extras[i].y};
+  return null;
+}
+
+function ptrDown(id,x,y){
+  var first=fingersDown()===0;
+  var nx=x/Math.max(1,W),ny=y/Math.max(1,H);
+  if(pointerDown<0.5){
+    // A finger landing while the primary is free takes it over, as a lone
+    // touch always has.
+    primaryId=id;
+    pointerDown=1;
+    interactionX=nx;
+    interactionY=ny;
+    lastPointerX=x;lastPointerY=y;
+    burst=0.28;
+  }else{
+    // Otherwise it takes the free extra slot that has settled the most.
+    var f=null,best=1e9;
+    for(var i=0;i<EXTRA;i++){
+      var e=extras[i];
+      if(e.down>0.5)continue;
+      var act=e.momentum+e.pressure+e.still+e.burst;
+      if(act<best){best=act;f=e;}
+    }
+    if(!f)return;
+    f.id=id;f.down=1;f.x=nx;f.y=ny;f.lastX=x;f.lastY=y;f.vx=0;f.vy=0;f.burst=0.28;
+  }
+  // ScrnSvr embodiment bridge: the touch-down burst is this piece's
+  // discrete organic event; every finger that lands makes one.
+  if(window.Sanctum){
+    if(first)Sanctum.emit('touch.begin',{x:nx,y:ny});
+    Sanctum.emit('structure.event',{kind:'burst',x:nx,y:ny});
+  }
+}
+function ptrMove(id,x,y){
+  var nx=x/Math.max(1,W),ny=y/Math.max(1,H);
+  if(pointerDown>0.5&&id===primaryId){
+    interactionX=nx;
+    interactionY=ny;
+  }else{
+    var f=extraFor(id);
+    if(!f)return;
+    f.x=nx;f.y=ny;
+  }
+  var lead=leadPoint();
+  if(window.Sanctum&&lead&&lead.x===nx&&lead.y===ny)Sanctum.emit('touch.move',{x:nx,y:ny});
+}
+function ptrUp(id){
+  if(pointerDown>0.5&&id===primaryId){
+    pointerDown=0;pointerVX=0;pointerVY=0;primaryId=null;
+  }else{
+    var f=extraFor(id);
+    if(!f)return;
+    f.down=0;f.vx=0;f.vy=0;f.id=null;
+  }
+  if(window.Sanctum&&fingersDown()===0){
+    // The slick closing over when a stroke or hold lifts (not a tap): how
+    // hard it was being stirred (momentum rests at 0.14 under a still
+    // finger) and how deep the hold had sunk.
+    var e=flowMomentum,pr=pressureMemory;
+    for(var i=0;i<EXTRA;i++){if(extras[i].momentum>e)e=extras[i].momentum;if(extras[i].pressure>pr)pr=extras[i].pressure;}
+    if(pr>0.3)Sanctum.emit('structure.event',{kind:'settle',energy:clamp((e-0.14)/0.12,0,1),pressure:pr});
+    Sanctum.emit('touch.end',{});
+  }
+}
+
+function eachChanged(e,fn){
+  e.preventDefault();
+  for(var i=0;i<e.changedTouches.length;i++){
+    var t=e.changedTouches[i];
+    fn(t.identifier,t.clientX,t.clientY);
+  }
+}
+canvas.addEventListener("mousedown",function(e){ptrDown("mouse",e.clientX,e.clientY);});
+canvas.addEventListener("mousemove",function(e){ptrMove("mouse",e.clientX,e.clientY);});
+canvas.addEventListener("mouseup",function(){ptrUp("mouse");});
+canvas.addEventListener("touchstart",function(e){eachChanged(e,ptrDown);},{passive:false});
+canvas.addEventListener("touchmove",function(e){eachChanged(e,ptrMove);},{passive:false});
+canvas.addEventListener("touchend",function(e){eachChanged(e,function(id){ptrUp(id);});},{passive:false});
+canvas.addEventListener("touchcancel",function(e){eachChanged(e,function(id){ptrUp(id);});},{passive:false});
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

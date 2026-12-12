@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"/>
+  <title>Hidden Message</title>
+  <style>
+    /* Body background is matched to the canvas's near-black HSB(250,75,3.5)
+       color (≈ #060309). If WKWebView briefly recomposites and the canvas
+       layer flickers, the page underneath is the same color instead of
+       pure #000 — so the "black flash" is no longer visible. */
+    html,body{ margin:0; padding:0; background:#060309; height:100%; overflow:hidden;
+      overscroll-behavior:none;
+      -webkit-touch-callout:none;
+      -webkit-user-select:none; user-select:none; }
+    /* Stop WKWebView from showing any tap-highlight overlay anywhere. */
+    *{ -webkit-tap-highlight-color:transparent; }
+    /* Pin the canvas to its own hardware-accelerated compositing layer so
+       iOS WKWebView can't tear it down / recomposite on touchstart. Note
+       we intentionally do NOT use `will-change: transform` here — on
+       WKWebView it can make the compositor more eager to demote/discard
+       the layer's texture during touch, which is the opposite of what we
+       want. translate3d alone is enough to force the layer. */
+    canvas{ display:block; touch-action:none;
+      position:fixed; top:0; left:0;
+      -webkit-transform:translate3d(0,0,0); transform:translate3d(0,0,0);
+      -webkit-backface-visibility:hidden; backface-visibility:hidden; }
+  </style>
+</head>
+<body>
+  <script src="https://cdn.jsdelivr.net/npm/p5@1.9.3/lib/p5.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/p5@1.9.3/lib/addons/p5.sound.min.js"></script>
+  <script>
+// Mobile Touch-Compatible Interactive Lattice with Spatial Panning & Stress Pitch-Bending
+
+// === DIAGNOSTIC: audio kill switch ===
+// Flip to true to restore audio. When false, NO audio nodes are created and
+// NO audio calls are made anywhere in the draw loop or touch handlers.
+// Use this to isolate whether the iOS WKWebView "black flash on touch" is
+// caused by the audio path or by something else.
+//
+// When the ScrnSvr app injects its embodiment bridge with native audio active
+// (window.__SANCTUM_EMBODIED__), p5.sound stays silent and the same events
+// drive the app's native audio + haptics instead. In a plain browser this
+// resolves to true and the piece sounds exactly as before.
+const ENABLE_AUDIO = !(typeof window !== 'undefined' && window.__SANCTUM_EMBODIED__);
+
+let vertices = [];
+let edges = [];
+let lastDrawErrorMessage = null;
+let audioStarted = false;
+let audioReady = false;
+let synth, delayEngine, reverbEngine, masterHum, audioCtx;
+
+// Spring Physics Constants
+const SPRING_STIFFNESS = 0.15;
+const DAMPING = 0.78;
+const EDGE_STIFFNESS = 0.015;
+
+// Ethereal Pentatonic Horizon Scale (Direct MIDI Numbers: C3 to A5)
+const MIDI_SCALE = [48, 50, 52, 55, 57, 60, 62, 64, 67, 69, 72, 74, 76, 79, 81];
+
+// Gallery tile (windowWidth <= 280): draw the fullscreen frame itself, at the
+// phone's screen size, then shrink it to the tile's width and center it, so
+// the tile shows the middle of the frame as the thumbnail does. Line widths
+// and dot sizes are in pixels, so drawing at tile size left them ~2.3x too
+// thick relative to the piece. Margin (not top) so the app's own centering
+// CSS, if it ever attaches, overrides this instead of stacking with it.
+function fitTileCanvas(cnv) {
+  const tileW = windowWidth;
+  const tileH = document.documentElement.clientHeight || windowHeight;
+  const h = Math.round(tileW * height / width);
+  cnv.elt.style.width = tileW + 'px';
+  cnv.elt.style.height = h + 'px';
+  cnv.elt.style.marginTop = Math.round((tileH - h) / 2) + 'px';
+}
+
+function setup() {
+  const isTile = windowWidth <= 280;
+  let cnv;
+  if (isTile) {
+    const sw = (window.screen && screen.width) || 393;
+    const sh = (window.screen && screen.height) || 852;
+    cnv = createCanvas(Math.min(sw, sh), Math.max(sw, sh));
+  } else {
+    cnv = createCanvas(windowWidth, windowHeight);
+  }
+  // In a tile devicePixelRatio is the real one (3), so this matches fullscreen.
+  pixelDensity(Math.min(2, window.devicePixelRatio || 1));
+  // pixelDensity() resets the canvas's CSS size, so fit after it.
+  if (isTile) fitTileCanvas(cnv);
+  colorMode(HSB, 360, 100, 100, 1);
+
+  if (ENABLE_AUDIO) initAudioGraph();
+
+  const rho_re = 0.5;
+  const rho_im = Math.sqrt(3) / 2;
+  const irho_re = -Math.sqrt(3) / 2;
+  const irho_im = 0.5;
+
+  let uniquePoints = new Map();
+  let range = [-2, -1, 0, 1, 2];
+
+  for (let a of range) {
+    for (let b of range) {
+      for (let c of range) {
+        for (let d of range) {
+          let re = a + (c * rho_re) + (d * irho_re);
+          let im = b + (c * rho_im) + (d * irho_im);
+          let key = re.toFixed(4) + "," + im.toFixed(4);
+
+          if (!uniquePoints.has(key)) {
+            uniquePoints.set(key, { x: re, y: im });
+          }
+        }
+      }
+    }
+  }
+
+  let id = 0;
+  for (let pt of uniquePoints.values()) {
+    let distFromCenter = Math.sqrt(pt.x * pt.x + pt.y * pt.y);
+    let angle = Math.atan2(pt.y, pt.x);
+
+    vertices.push({
+      id: id++,
+      origX: pt.x,
+      origY: pt.y,
+      currentX: 0,
+      currentY: 0,
+      dist: distFromCenter,
+      angle: angle,
+      offsetX: 0,
+      offsetY: 0,
+      velX: 0,
+      velY: 0,
+      prevVel: 0,
+      acousticEnergy: 0,
+      localStress: 0
+    });
+  }
+
+  let epsilon = 0.01;
+  for (let i = 0; i < vertices.length; i++) {
+    for (let j = i + 1; j < vertices.length; j++) {
+      let dx = vertices[i].origX - vertices[j].origX;
+      let dy = vertices[i].origY - vertices[j].origY;
+      let d = Math.sqrt(dx * dx + dy * dy);
+
+      if (Math.abs(d - 1.0) < epsilon) {
+        edges.push([i, j]);
+      }
+    }
+  }
+}
+
+function draw() {
+  // Outer try/catch is the *only* visual safety net we added on top of the
+  // original. If any throw bubbles up from inside draw (including the audio
+  // path) we keep the loop alive so the canvas never freezes to black.
+  try {
+    background(250, 75, 3.5, 1);
+
+    translate(width / 2, height / 2);
+    let graphScale = min(width, height) / 11;
+    let time = millis() * 0.001;
+
+    let isTouching = touches.length > 0 || (mouseIsPressed && mouseX >= 0 && mouseX <= width && mouseY >= 0 && mouseY <= height);
+
+    // Background Drone Modulation
+    let basePulse = sin(time * 1.2);
+    // Embodiment bridge: the same breath pulse + touch state that modulate the
+    // drone, coalesced to ~30Hz by the bridge itself.
+    if (window.Sanctum) Sanctum.emit('system.phase', { breath: (basePulse + 1) / 2, touching: isTouching ? 1 : 0 });
+    if (audioReady && audioStarted && masterHum) {
+      let humTargetVolume = isTouching ? 0.07 : map(basePulse, -1, 1, 0.01, 0.035);
+      masterHum.amp(humTargetVolume, 0.1);
+      masterHum.freq(65.41 + (basePulse * 0.3));
+    }
+
+    // 1. Node Springs Movement
+    for (let v of vertices) {
+      let restX = v.origX * graphScale;
+      let restY = -v.origY * graphScale;
+
+      let targetOffsetX = 0;
+      let targetOffsetY = 0;
+
+      if (isTouching) {
+        let inputPoints = touches.length > 0 ? touches : [{ x: mouseX, y: mouseY }];
+
+        for (let input of inputPoints) {
+          let inputXAdjusted = input.x - width / 2;
+          let inputYAdjusted = input.y - height / 2;
+
+          let dToInput = dist(inputXAdjusted, inputYAdjusted, restX, restY);
+          let maxInfluenceRadius = 110;
+
+          if (dToInput < maxInfluenceRadius) {
+            let force = map(dToInput, 0, maxInfluenceRadius, 55, 0);
+            let pushAngle = atan2(restY - inputYAdjusted, restX - inputXAdjusted);
+
+            targetOffsetX += cos(pushAngle) * force;
+            targetOffsetY += sin(pushAngle) * force;
+          }
+        }
+      }
+
+      let ax = (targetOffsetX - v.offsetX) * SPRING_STIFFNESS;
+      let ay = (targetOffsetY - v.offsetY) * SPRING_STIFFNESS;
+
+      v.velX = (v.velX + ax) * DAMPING;
+      v.velY = (v.velY + ay) * DAMPING;
+    }
+
+    // 2. Inter-Node Linkages & Tracking Stress Fields
+    for (let edge of edges) {
+      let v1 = vertices[edge[0]];
+      let v2 = vertices[edge[1]];
+
+      let dx = v2.offsetX - v1.offsetX;
+      let dy = v2.offsetY - v1.offsetY;
+      let currentDist = Math.sqrt(dx * dx + dy * dy);
+
+      let structuralForce = currentDist * EDGE_STIFFNESS;
+      let forceAngle = Math.atan2(dy, dx);
+
+      let fx = Math.cos(forceAngle) * structuralForce;
+      let fy = Math.sin(forceAngle) * structuralForce;
+
+      v1.velX += fx;
+      v1.velY += fy;
+      v2.velX -= fx;
+      v2.velY -= fy;
+
+      // Inject strain measurements directly into nodes
+      v1.localStress += structuralForce * 0.15;
+      v2.localStress += structuralForce * 0.15;
+    }
+
+    // 3. Coordinate Resolution & Spatial Audio Mapping
+    for (let v of vertices) {
+      let restX = v.origX * graphScale;
+      let restY = -v.origY * graphScale;
+
+      v.offsetX += v.velX;
+      v.offsetY += v.velY;
+
+      let breathingFreq = 1.2;
+      let breathingAmp = 0.015;
+      let pulse = sin(time * breathingFreq - v.dist * 0.6) * breathingAmp;
+
+      v.currentX = (restX + v.offsetX) * (1 + pulse);
+      v.currentY = (restY + v.offsetY) * (1 + pulse);
+
+      // Decay acoustic properties smoothly
+      v.acousticEnergy *= 0.90;
+      v.localStress *= 0.85;
+
+      let currentSpeed = Math.sqrt(v.velX * v.velX + v.velY * v.velY);
+      let deltaSpeed = currentSpeed - v.prevVel;
+
+      if (deltaSpeed > 4.2 && isTouching) {
+        // Always called: it emits the nodeRing embodiment event first, then
+        // guards its own p5.sound playback internally (ENABLE_AUDIO et al).
+        triggerSpatialAudio(v, currentSpeed);
+        v.acousticEnergy = 1.0;
+      }
+      v.prevVel = currentSpeed;
+    }
+
+    // 4. Render Layout Edges
+    for (let edge of edges) {
+      let v1 = vertices[edge[0]];
+      let v2 = vertices[edge[1]];
+      let avgDist = (v1.dist + v2.dist) / 2;
+      let avgAngle = (v1.angle + v2.angle) / 2;
+
+      let wave1 = sin(avgDist * 1.5 - time * 2.2);
+      let wave2 = cos(avgAngle * 6 + time);
+
+      let combinedEnergy = (v1.acousticEnergy + v2.acousticEnergy) * 0.5;
+      let totalStrain = (v1.localStress + v2.localStress) * 0.5;
+
+      // Spectral mapping: core tones map to calm cyans, high stressed notes flash bright magenta
+      let baseHue = map(avgDist + totalStrain * 2, 0, 5, 185, 315);
+      let hueVal = (baseHue + (wave1 + wave2) * 20) % 360;
+
+      let stretchStress = dist(v1.offsetX, v1.offsetY, v2.offsetX, v2.offsetY);
+      let sparkle = map(noise(avgDist, time * 1.5), 0, 1, 0.2, 0.6) + (stretchStress * 0.01) + (combinedEnergy * 0.35);
+      let weight = 0.65 + constrain(stretchStress * 0.05, 0, 2) + (combinedEnergy * 1.8);
+
+      stroke(hueVal, map(combinedEnergy, 0, 1, 85, 45), 95, constrain(sparkle, 0, 1));
+      strokeWeight(weight);
+      line(v1.currentX, v1.currentY, v2.currentX, v2.currentY);
+    }
+
+    // 5. Render Layout Vertices
+    for (let v of vertices) {
+      let nodeWave = sin(v.dist * 1.5 - time * 2.2) + 0.5;
+      let baseHue = map(v.dist + v.localStress * 2, 0, 5, 185, 315);
+      let nodeHue = (baseHue + nodeWave * 20 + time * 4) % 360;
+
+      fill(nodeHue, map(v.acousticEnergy, 0, 1, 85, 15), 100, map(v.acousticEnergy, 0, 1, 0.85, 1.0));
+      noStroke();
+
+      let baseSize = map(sin(time * 3 + v.dist * 8), -1, 1, 3.5, 5.5);
+      let dynamicSize = baseSize + (v.acousticEnergy * 10.0) + (v.localStress * 1.5);
+
+      ellipse(v.currentX, v.currentY, dynamicSize);
+    }
+  } catch (e) {
+    const message = e && e.message ? e.message : String(e);
+    if (message !== lastDrawErrorMessage) {
+      lastDrawErrorMessage = message;
+      console.error('[Hidden Message] draw failed:', e);
+    }
+  }
+}
+
+// Advanced Spatial Audio Handler. Synthesis mappings are verbatim from the
+// original; the only addition is the embodiment emit at the top, which sends
+// the RAW parameters (dist/stress/vel/x) so native audio+haptics derive their
+// pitch, gain, pan, transient intensity and sharpness from the same source.
+function triggerSpatialAudio(node, velocityMagnitude) {
+  if (window.Sanctum) {
+    Sanctum.emit('structure.event', {
+      kind: 'nodeRing',
+      dist: node.dist,
+      stress: node.localStress,
+      vel: velocityMagnitude,
+      x: constrain(node.currentX / (width / 2), -1.0, 1.0)
+    });
+  }
+  if (!ENABLE_AUDIO) return;
+  let maxDist = 3.5;
+  let scaleIndex = floor(map(node.dist, 0, maxDist, 0, MIDI_SCALE.length - 1));
+  scaleIndex = constrain(scaleIndex, 0, MIDI_SCALE.length - 1);
+
+  // Convert MIDI scale index directly to frequency
+  let baseFreq = midiToFreq(MIDI_SCALE[scaleIndex]);
+
+  // Microtonal Pitch-Bending: High physical stress pulls the note slightly sharp
+  let pitchBend = map(node.localStress, 0, 15, 1.0, 1.035);
+  let finalFrequency = baseFreq * pitchBend;
+
+  let soundVolume = map(velocityMagnitude, 4, 25, 0.02, 0.2);
+  soundVolume = constrain(soundVolume, 0.01, 0.25);
+
+  let duration = map(velocityMagnitude, 4, 25, 0.3, 1.2);
+  duration = constrain(duration, 0.1, 1.6);
+
+  // Stereo Pan Calculation: Map structural layout space natively to left/right audio panning
+  let panPosition = node.currentX / (width / 2);
+  panPosition = constrain(panPosition, -1.0, 1.0);
+
+  if (!audioStarted || !audioReady || !synth) return;
+  try {
+    synth.play(finalFrequency, soundVolume, 0, duration);
+    if (synth.output && synth.output.pan) synth.output.pan(panPosition);
+  } catch (e) {
+    console.error('[Hidden Message] audio trigger failed:', e);
+  }
+}
+
+function initAudioGraph() {
+  if (audioReady || typeof p5 === 'undefined' || typeof p5.PolySynth !== 'function') return;
+  try {
+    audioCtx = getAudioContext();
+    delayEngine = new p5.Delay();
+    reverbEngine = new p5.Reverb();
+    synth = new p5.PolySynth();
+    if (synth.setADSR) synth.setADSR(0.08, 0.2, 0.6, 1.4);
+    delayEngine.process(synth, 0.28, 0.42, 2500);
+    reverbEngine.process(delayEngine, 5, 2.5);
+    masterHum = new p5.Oscillator('sine');
+    masterHum.freq(65.41);
+    masterHum.amp(0.0);
+    masterHum.start();
+    audioReady = true;
+  } catch (e) {
+    audioReady = false;
+    console.error('[Hidden Message] audio init failed:', e);
+  }
+}
+
+function ensureAudioStarted() {
+  if (!ENABLE_AUDIO || audioStarted) return;
+  initAudioGraph();
+  audioStarted = true;
+  try {
+    if (typeof userStartAudio === 'function') userStartAudio();
+    if (audioCtx && audioCtx.state !== 'running') audioCtx.resume();
+    if (masterHum) masterHum.amp(0.001, 0.02);
+  } catch (e) {
+    console.error('[Hidden Message] audio start failed:', e);
+  }
+}
+
+function touchStarted() {
+  ensureAudioStarted();
+  if (window.Sanctum && touches.length) Sanctum.emit('touch.begin', { x: touches[0].x / width, y: touches[0].y / height });
+  return false;
+}
+function touchMoved() {
+  if (window.Sanctum && touches.length) Sanctum.emit('touch.move', { x: touches[0].x / width, y: touches[0].y / height });
+  return false;
+}
+function touchEnded() {
+  if (window.Sanctum && touches.length === 0) Sanctum.emit('touch.end', {});
+  return false;
+}
+function mousePressed() {
+  ensureAudioStarted();
+  if (window.Sanctum && touches.length === 0) Sanctum.emit('touch.begin', { x: mouseX / width, y: mouseY / height });
+  return false;
+}
+function mouseDragged() {
+  if (window.Sanctum && touches.length === 0) Sanctum.emit('touch.move', { x: mouseX / width, y: mouseY / height });
+  return false;
+}
+function mouseReleased() {
+  if (window.Sanctum && touches.length === 0) Sanctum.emit('touch.end', {});
+  return false;
+}
+
+function windowResized() {
+  // Ignore minor viewport changes (mobile URL/toolbar show/hide).
+  // Without this, every tap that collapses the URL bar fires
+  // resizeCanvas() — which clears the pixel buffer for a frame and
+  // briefly flashes the canvas to black. Big changes (rotation, real
+  // window resize) still re-fit.
+  const dw = Math.abs(windowWidth - width);
+  const dh = Math.abs(windowHeight - height);
+  if (dw > 50 || dh > 200) {
+    resizeCanvas(windowWidth, windowHeight);
+  }
+}
+  </script>
+</body>
+</html>

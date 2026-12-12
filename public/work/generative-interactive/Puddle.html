@@ -12,6 +12,9 @@
 <body>
   <script src="https://cdn.jsdelivr.net/npm/p5@1.9.3/lib/p5.min.js"></script>
   <script>
+    // Reference width (~portrait phone fullscreen). Iterating in REF
+    // coords + scale(s) makes any canvas a true scaled-down view.
+    const REF = 430;
     let t = 0;
     let p = [];
     let glyphSets = [
@@ -22,6 +25,44 @@
     ];
     let currentSet = 0;
     let lastMouseX = 0;
+
+    // ScrnSvr embodiment bridge bookkeeping (emission only): 16 sentinel
+    // cells spread across the glyph grid. When the field equation ignites
+    // one (the same threshold-crossing that lights its glyph), it emits a
+    // blip event — the fractal clocks its own sequencer. Hysteresis keeps
+    // boundary flutter silent.
+    const PD_SENTINEL_FRACS = [0.2, 0.5, 0.8]; // 3×3 grid
+    let pdSentinelLit = new Array(9).fill(false);
+    let pdSentinelLastFire = new Array(9).fill(-1e9);
+    let pdLastCellEmit = -1e9;
+    // Emergent melody state: each grid row keeps a melodic cursor that
+    // walks at most two scale-steps toward the field's chosen note — three
+    // gentle lines in counterpoint instead of scattered rain. Horizontal
+    // finger position (the same axis that re-colors the glyphs) tilts
+    // every note ±2 pentatonic degrees: the harmony travels with the hue.
+    let pdMel = [12, 7, 2]; // cursors: top, middle, bottom rows
+    // Harmonic progression: three chord anchors cycle on the piece's own
+    // clock (t — so stirring accelerates the harmonic rhythm): G major →
+    // E minor → A-sus, all subsets of the pentatonic ladder. ~60% of
+    // melodic targets get pulled to the nearest tone of the CURRENT chord
+    // (gravity); each anchor change sounds a soft low root — a slow bass
+    // line carrying the progression under the tapestry.
+    const PD_CHORDS = [
+      [0, 2, 3, 5, 7, 8, 10, 12, 14], // G:    G B D
+      [0, 2, 4, 5, 7, 9, 11, 12, 14], // Em:   E G B
+      [1, 3, 4, 6, 8, 9, 10, 11, 13], // Asus: A D E
+    ];
+    let pdPrevAnchor = -1;
+    function pdGravity(target, sval) {
+      const anchor = Math.floor(t / 1.0) % 3;
+      if (fractVal(sval * 83.7) < 0.6) {
+        const set = PD_CHORDS[anchor];
+        let best = set[0];
+        for (const c of set) if (Math.abs(c - target) < Math.abs(best - target)) best = c;
+        return best;
+      }
+      return target;
+    }
 
     function setup() {
       createCanvas(windowWidth, windowHeight);
@@ -59,14 +100,21 @@
                + noise(t * param.speed * 0.5 + i) * 0.5;
       });
 
+      push();
+      const s = width / REF;
+      scale(s);
+
       let step = 6;
       textSize(step);
       let chars = glyphSets[currentSet];
 
-      for (let x = 0; x < width; x += step) {
-        for (let y = 0; y < height; y += step) {
-          let u = map(x, 0, width, -PI, PI);
-          let v = map(y, 0, height, -PI, PI);
+      const xMax = width / s;
+      const yMax = height / s;
+
+      for (let x = 0; x < xMax; x += step) {
+        for (let y = 0; y < yMax; y += step) {
+          let u = map(x, 0, xMax, -PI, PI);
+          let v = map(y, 0, yMax, -PI, PI);
           let val = layeredEquation(u, v, t, evolvingP);
           let f = fractVal(val);
 
@@ -90,7 +138,94 @@
         }
       }
 
+      pop();
+
       t += 0.0008 + stirring;
+
+      // ScrnSvr embodiment bridge: breath is the flicker's golden-ratio phase
+      // (sin(t*1.618)); energy is the stirring rate. Sentinel cells are
+      // re-evaluated with the exact grid formula — an ignition is a "cell"
+      // event carrying the sentinel's grid position. No-op outside the app.
+      if (window.Sanctum) {
+        Sanctum.emit('system.phase', { breath: 0.5 + 0.5 * sin(t * 1.618), energy: Math.min(1, stirring * 400) });
+        // Sequencer speaks only under a hand: sentinels stay silent at rest.
+        const pdTouching = touches.length > 0 || mouseIsPressed;
+        const pdNow = millis();
+        // The progression's root movement: each anchor change sounds a
+        // soft low root under the tapestry (touch-gated).
+        const pdAnchor = Math.floor(t / 1.0) % 3;
+        if (pdPrevAnchor === -1) pdPrevAnchor = pdAnchor;
+        else if (pdAnchor !== pdPrevAnchor) {
+          if (pdTouching) Sanctum.emit('structure.event', { kind: 'root', ri: pdAnchor / 2 });
+          pdPrevAnchor = pdAnchor;
+        }
+        for (let si = 0; si < 9; si++) {
+          const fx = PD_SENTINEL_FRACS[si % 3];
+          const fy = PD_SENTINEL_FRACS[Math.floor(si / 3)];
+          const u = map(fx * xMax, 0, xMax, -PI, PI);
+          const v = map(fy * yMax, 0, yMax, -PI, PI);
+          const sval = layeredEquation(u, v, t, evolvingP);
+          const sf = fractVal(sval);
+          const sflicker = flickerThreshold + 0.2 * sin(t * 1.618 + sval * 8);
+          if (!pdSentinelLit[si] && sf > sflicker + 0.03) {
+            pdSentinelLit[si] = true;
+            // Refractory: a sentinel rests ≥2s between blips, and the grid
+            // as a whole ≥250ms — a sequencer, not a strobe. Each row is its
+            // own voice: top chirps, middle laser-downs, bottom bass zaps.
+            if (pdTouching && pdNow - pdSentinelLastFire[si] > 1400 && pdNow - pdLastCellEmit > 150) {
+              pdSentinelLastFire[si] = pdNow;
+              pdLastCellEmit = pdNow;
+              const row = Math.floor(si / 3);
+              const gx = (si % 3) / 2;
+              // Light on water. The grid row picks the register (top row =
+              // high sparkle, bottom = deep), the field's own value picks
+              // the note within it: di indexes the profile's 15-note
+              // three-register G-pentatonic. Stirring accelerates t through
+              // the piece's own physics, so rain density IS stir speed.
+              const reg = 2 - row; // top row (0) = register 2 (bright)
+              // Rare water accents (~15%): a tiny high PLIP above, a round
+              // low PLOP below.
+              if (fractVal(sval * 61.8 + t * 7.3) < 0.15) {
+                Sanctum.emit('structure.event', { kind: row === 2 ? 'plop' : 'plip', gx: gx });
+              } else {
+                // THE TAPESTRY: every ignition is a pitched micro-click on
+                // the row's melodic cursor (walks ≤2 steps toward the
+                // field's hue-tilted target) — click processions, three
+                // registers interleaving.
+                const ks = Math.floor((mouseX / width) * 4.99) - 2;
+                const target = pdGravity(Math.max(0, Math.min(14, reg * 5 + Math.floor(fractVal(sval * 47.9) * 4.99) + ks)), sval);
+                pdMel[row] = Math.max(0, Math.min(14, pdMel[row] + Math.max(-2, Math.min(2, target - pdMel[row]))));
+                const di = pdMel[row] / 14;
+                const pv = fractVal(sval * 17.7);
+                Sanctum.emit('structure.event', { kind: 'click', di: di, gx: gx, rw: row / 2 });
+                // The bloom (~30% of clicks): the water-drop opens out of
+                // the click, 30ms behind, at the same pitch — notes
+                // emerging from the tapestry. Gleams follow blooms only.
+                if (fractVal(sval * 29.3) > 0.7) {
+                  setTimeout(() => { if (window.Sanctum) Sanctum.emit('structure.event', { kind: 'drop', di: di, gx: gx, rw: row / 2, pv: pv }); }, 30);
+                  if (fractVal(sval * 47.1) > 0.66) {
+                    const gdi = Math.max(0, pdMel[row] - 2) / 14;
+                    setTimeout(() => { if (window.Sanctum) Sanctum.emit('structure.event', { kind: 'gleam', di: gdi, gx: gx }); }, 85);
+                  }
+                }
+                // The procession tail (~1/3): the click's echo — another
+                // cursor-walked click, then a plip. Gap (56/78/100ms)
+                // picked by the field's decimals.
+                if (fractVal(sval * 137.5) > 0.66) {
+                  const dt = 56 + Math.floor(fractVal(sval * 53.1) * 3) * 22;
+                  const t2 = pdGravity(Math.max(0, Math.min(14, reg * 5 + Math.floor(fractVal(sval * 71.7) * 4.99) + ks)), sval);
+                  pdMel[row] = Math.max(0, Math.min(14, pdMel[row] + Math.max(-2, Math.min(2, t2 - pdMel[row]))));
+                  const di2 = pdMel[row] / 14;
+                  setTimeout(() => { if (window.Sanctum) Sanctum.emit('structure.event', { kind: 'click', di: di2, gx: ((si + 1) % 3) / 2, rw: row / 2 }); }, dt);
+                  setTimeout(() => { if (window.Sanctum) Sanctum.emit('structure.event', { kind: 'plip', gx: gx }); }, dt * 2);
+                }
+              }
+            }
+          } else if (pdSentinelLit[si] && sf < sflicker - 0.03) {
+            pdSentinelLit[si] = false;
+          }
+        }
+      }
     }
 
     function layeredEquation(x, y, t, p) {
@@ -118,10 +253,35 @@
 
     function mousePressed() {
       currentSet = (currentSet + 1) % glyphSets.length;
+      // ScrnSvr embodiment bridge: cycling the glyph alphabet is this piece's
+      // discrete organic event.
+      if (window.Sanctum && !(touches && touches.length)) {
+        Sanctum.emit('touch.begin', { x: mouseX / width, y: mouseY / height });
+        // The dip: a hand into the pond — a low bloom, then a bright drop
+        // rising off it (its note from where you dipped).
+        Sanctum.emit('structure.event', { kind: 'dip', x: mouseX / width });
+        const dx = mouseX / width;
+        setTimeout(() => { if (window.Sanctum) Sanctum.emit('structure.event', { kind: 'drop', di: (10 + Math.floor(dx * 4.99)) / 14, gx: dx, rw: 0 }); }, 100);
+      }
     }
 
     function touchStarted() {
       currentSet = (currentSet + 1) % glyphSets.length;
+      if (window.Sanctum && touches.length) {
+        Sanctum.emit('touch.begin', { x: touches[0].x / width, y: touches[0].y / height });
+        Sanctum.emit('structure.event', { kind: 'dip', x: touches[0].x / width });
+        const dx = touches[0].x / width;
+        setTimeout(() => { if (window.Sanctum) Sanctum.emit('structure.event', { kind: 'drop', di: (10 + Math.floor(dx * 4.99)) / 14, gx: dx, rw: 0 }); }, 100);
+      }
+    }
+
+    function touchMoved() {
+      if (window.Sanctum && touches.length) Sanctum.emit('touch.move', { x: touches[0].x / width, y: touches[0].y / height });
+      return false;
+    }
+
+    function touchEnded() {
+      if (window.Sanctum && touches.length === 0) Sanctum.emit('touch.end', {});
     }
 
     function windowResized() {

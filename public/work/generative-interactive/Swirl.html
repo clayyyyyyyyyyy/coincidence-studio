@@ -26,6 +26,13 @@
     let targetTouch = 0.0;     // 0 or 1, set by events
     let touchInfluence = 0.0;  // eased each frame
 
+    // ScrnSvr embodiment bridge bookkeeping (emission only): fractional strum
+    // distance. The sketch stores baseM/baseN rounded, so slow drags never
+    // shift a mode — this accumulator lets the instrument ring at a rate
+    // proportional to ANY drag speed (repeating the current dyad when the
+    // pattern isn't reorganizing).
+    let swStrumAcc = 0;
+
     const VERT = `
     precision mediump float;
     uniform mat4 uProjectionMatrix;
@@ -172,6 +179,18 @@
       // Smoothly ease towards target (prevents state jump on release)
       touchInfluence = lerp(touchInfluence, targetTouch, 0.04);
 
+      // ScrnSvr embodiment bridge: breath is the palette's breathing term
+      // (sin(t*0.63), ~10s); energy is the eased touch influence (the same
+      // scalar that drives the visual swirl in/out); mode is the membrane's
+      // eigenfrequency scalar for the current (m,n) — from the asymptotic
+      // Bessel-zero formula j(m,n) ≈ π(n + m/2 − 1/4), so the piece can hum
+      // the pitch of the mode it is displaying. No-op outside the app.
+      if (window.Sanctum) Sanctum.emit('system.phase', {
+        breath: 0.5 + 0.5 * Math.sin(millis() / 1000.0 * 0.63),
+        energy: touchInfluence,
+        mode: baseN + baseM * 0.5 - 0.25
+      });
+
       shader(sh);
       sh.setUniform('u_res', [width, height]);
       sh.setUniform('u_time', millis()/1000.0);
@@ -185,16 +204,36 @@
 
     // --- Interaction (no velocity logic) ---
     function applyDrag(dx, dy){
+      // Values are unchanged from the original; the bridge only observes.
       baseN = constrain(Math.round(baseN + dx * 0.02), 1, 32);
       baseM = constrain(Math.round(baseM - dy * 0.02), 0, 32);
+      // ScrnSvr embodiment bridge: the dyad (radial voice n + angular voice
+      // m — the pattern on screen, as harmony) rings once per detent's-worth
+      // of strum DISTANCE, so slow slides sound at a proportional rate.
+      // Pitches change only when the sketch's own rounding actually shifts a
+      // mode — sound rate follows the hand, pitch follows the structure.
+      if (window.Sanctum) {
+        swStrumAcc += Math.abs(dx * 0.02) + Math.abs(dy * 0.02);
+        // One dyad per TWO detents' worth of strum — unhurried spacing.
+        while (swStrumAcc >= 2) {
+          swStrumAcc -= 2;
+          Sanctum.emit('structure.event', { kind: 'nTone', n: baseN, m: baseM, x: touchX, y: touchY });
+          Sanctum.emit('structure.event', { kind: 'mTone', n: baseN, m: baseM, x: touchX, y: touchY });
+        }
+      }
     }
 
     function mousePressed(){
       targetTouch = 1.0;
+      swStrumAcc = 0; // fresh gesture, fresh strum
       lastPX = mouseX; lastPY = mouseY;
       touchX = mouseX/width; touchY = mouseY/height;
+      if (window.Sanctum && !(touches && touches.length)) Sanctum.emit('touch.begin', { x: touchX, y: touchY });
     }
-    function mouseReleased(){ targetTouch = 0.0; lastPX = lastPY = null; }
+    function mouseReleased(){
+      targetTouch = 0.0; lastPX = lastPY = null;
+      if (window.Sanctum && !(touches && touches.length)) Sanctum.emit('touch.end', {});
+    }
     function mouseDragged(){
       targetTouch = 1.0;
       const nx = mouseX/width, ny = mouseY/height;
@@ -204,17 +243,24 @@
       }
       lastPX = mouseX; lastPY = mouseY;
       touchX = nx; touchY = ny;
+      if (window.Sanctum && !(touches && touches.length)) Sanctum.emit('touch.move', { x: touchX, y: touchY });
     }
 
     function touchStarted(){
       targetTouch = 1.0;
+      swStrumAcc = 0; // fresh gesture, fresh strum
       if(touches.length){
         lastPX = touches[0].x; lastPY = touches[0].y;
         touchX = touches[0].x/width; touchY = touches[0].y/height;
+        if (window.Sanctum) Sanctum.emit('touch.begin', { x: touchX, y: touchY });
       }
       return false;
     }
-    function touchEnded(){ targetTouch = 0.0; lastPX = lastPY = null; return false; }
+    function touchEnded(){
+      targetTouch = 0.0; lastPX = lastPY = null;
+      if (window.Sanctum && touches.length === 0) Sanctum.emit('touch.end', {});
+      return false;
+    }
     function touchMoved(){
       if(!touches.length) return false;
       targetTouch = 1.0;
@@ -224,6 +270,7 @@
       applyDrag(dx, dy);
       lastPX = tx; lastPY = ty;
       touchX = tx/width; touchY = ty/height;
+      if (window.Sanctum) Sanctum.emit('touch.move', { x: touchX, y: touchY });
       return false;
     }
   </script>
