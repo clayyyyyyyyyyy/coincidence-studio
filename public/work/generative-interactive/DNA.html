@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+<script src="site-adaptive.js"></script>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
   <title>DNA</title>
@@ -122,7 +123,7 @@ function rungAt(sy) {
 function onDown(e) {
   e.preventDefault();
   const now = performance.now() / 1000;
-  forks.set(e.pointerId, { x: e.clientX, y: e.clientY, t0: now, env: 0.45, lastX: e.clientX, lastT: now, vel: 0 });
+  forks.set(e.pointerId, { x: siteX(e.clientX), y: siteY(e.clientY), t0: now, env: 0.45, lastX: e.clientX, lastT: now, vel: 0 });
   if (forks.size === 1) {
     spinVel *= 0.3; // catching it slows a spin
     dnaEmit('touch.begin', { x: e.clientX / width, y: e.clientY / height });
@@ -141,7 +142,7 @@ function onMove(e) {
   handTwist += dx * TWIST_GAIN;
   const v = dx * TWIST_GAIN / dt;
   f.vel += (v - f.vel) * Math.min(1, dt / 0.06);
-  f.x = e.clientX; f.y = e.clientY;
+  f.x = siteX(e.clientX); f.y = siteY(e.clientY);
   f.lastX = e.clientX; f.lastT = now;
   if (f === forks.values().next().value) dnaEmit('touch.move', { x: f.x / width, y: f.y / height });
 }
@@ -236,7 +237,14 @@ function seg(h, s, ax, ay, az, bx, by, bz) {
   else line(ax, ay, az, bx, by, bz);
 }
 
+function siteK() { return window.SITE_DESKTOP ? Math.max(1, Math.min(width, height) / 390) : 1; }
+function siteX(x) { const k = siteK(); return k === 1 ? x : width / 2 + (x - width / 2) / k; }
+function siteY(y) { const k = siteK(); return k === 1 ? y : height / 2 + (y - height / 2) / k; }
+
 function draw() {
+  const SITE_K = siteK();
+  if (SITE_K !== 1) scale(SITE_K);
+  const SITE_EXT = window.SITE_DESKTOP ? Math.max(baseSpacing, width / (2 * SITE_K) - baseSpacing + 50) : baseSpacing;
   BATCH = parseFloat(p5.prototype.VERSION) >= 1.6;
   const IS_CARD = isCardCanvas();
   background(0);
@@ -252,7 +260,7 @@ function draw() {
 
   // Slightly thicker lines in cards to survive downsampling
   if (IS_CARD) strokeWeight(Math.max(1, Math.round(Math.min(width, height) / 260)));
-  else strokeWeight(1);
+  else strokeWeight(SITE_K);
 
   const n = N_RUNGS;
   const oL = open[0], oR = open[1];
@@ -306,8 +314,8 @@ function draw() {
     const extY = sin(extWave) * 10;
     const extZ = cos(extWave) * 10;
     const he = (hueExt + i * 10) % 360;
-    seg(he, 100, P[0][0] - baseSpacing, P[0][1] + extY, P[0][2] + extZ, P[0][0], P[0][1] - extY, P[0][2] - extZ);
-    seg(he, 100, P[2][0], P[2][1] + extY, P[2][2] + extZ, P[2][0] + baseSpacing, P[2][1] - extY, P[2][2] - extZ);
+    seg(he, 100, P[0][0] - SITE_EXT, P[0][1] + extY, P[0][2] + extZ, P[0][0], P[0][1] - extY, P[0][2] - extZ);
+    seg(he, 100, P[2][0], P[2][1] + extY, P[2][2] + extZ, P[2][0] + SITE_EXT, P[2][1] - extY, P[2][2] - extZ);
   }
   if (BATCH) endShape();
 

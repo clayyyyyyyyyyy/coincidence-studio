@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+<script src="site-adaptive.js"></script>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
   <title>Gyroid</title>
@@ -46,7 +47,7 @@
       let w, h;
       if (winAspect > REF_ASPECT) {
         h = windowHeight;
-        w = h * REF_ASPECT;
+        w = window.SITE_DESKTOP ? windowWidth : h * REF_ASPECT;
       } else {
         w = windowWidth;
         h = w / REF_ASPECT;

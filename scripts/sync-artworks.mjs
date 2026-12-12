@@ -3,7 +3,8 @@
 //   npm run sync-artworks
 //
 // Reads the app's `artworks` table (active rows, in app order), downloads each
-// piece's HTML into public/work/generative-interactive/, and rewrites
+// piece's HTML into public/work/generative-interactive/, applies the site's
+// desktop adaptations (scripts/adaptations.mjs), and rewrites
 // src/data/sketches.json, which every gallery page reads.
 //
 // Pieces marked "source": "local" in sketches.json are not in scrnsvr; they are
@@ -12,6 +13,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { adapt } from './adaptations.mjs';
 
 // The scrnsvr app's Supabase project. The anon key is public by design:
 // row-level security limits it to reading active artworks.
@@ -27,6 +29,8 @@ const dataFile = path.join(root, 'src/data/sketches.json');
 const words = (title) => title.trim().split(/[^A-Za-z0-9]+/).filter(Boolean);
 const toSlug = (title) => words(title).join('-').toLowerCase();
 const toFile = (title) => words(title).map((w) => w[0].toUpperCase() + w.slice(1)).join('');
+// The catalogue has "mobius" in lowercase; titles on the site start with a capital.
+const toTitle = (title) => title.trim().replace(/^./, (c) => c.toUpperCase());
 
 async function get(url, init) {
   const res = await fetch(url, init);
@@ -46,10 +50,14 @@ if (!Array.isArray(rows) || rows.length === 0) throw new Error('No active artwor
 
 // Download everything before writing anything, so a failure leaves the site untouched.
 const pieces = [];
+const warnings = [];
 for (const row of rows) {
   const html = await (await get(row.html_url)).text();
   if (!/<html[\s>]/i.test(html)) throw new Error(`${row.title}: response is not an HTML document`);
-  pieces.push({ slug: toSlug(row.title), file: toFile(row.title), title: row.title, source: 'scrnsvr', html });
+  const file = toFile(row.title);
+  const adapted = adapt(file, html);
+  warnings.push(...adapted.warnings);
+  pieces.push({ slug: toSlug(row.title), file, title: toTitle(row.title), source: 'scrnsvr', html: adapted.html });
 }
 
 let previous = [];
@@ -69,6 +77,7 @@ await writeFile(dataFile, JSON.stringify(list, null, 2) + '\n');
 const before = new Set(previous.map((p) => p.slug));
 const after = new Set(list.map((p) => p.slug));
 const added = list.filter((p) => !before.has(p.slug)).map((p) => p.title);
+for (const w of warnings) console.warn(`Warning: ${w}`);
 const dropped = previous.filter((p) => !after.has(p.slug));
 console.log(`${pieces.length} scrnsvr pieces synced, ${local.length} local kept.`);
 if (added.length) console.log(`New: ${added.join(', ')}`);

@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+<script src="site-adaptive.js"></script>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
   <title>Hive</title>
@@ -124,7 +125,7 @@
       // Expire relaxed trail points.
       while (hvTrail.length && millis() - hvTrail[0].born > 2500) hvTrail.shift();
 
-      recursivePattern(0, 0, width * 0.4, 4, 1, 0, 0);
+      recursivePattern(0, 0, Math.min(width, height) * 0.4, 4, 1, 0, 0);
       t += speedFactor;
 
       // ScrnSvr embodiment bridge: breath is the top-level hexagon's
@@ -215,7 +216,7 @@
       // proportional to the cell's size in the hierarchy AND its live
       // inflation, with presence/wake thickening on top.
       let hvProx = Math.min(1, hvAmt * exp(-(hvD * hvD) / (2 * 140 * 140)) + 0.85 * hvExc(ax, ay));
-      strokeWeight((0.3 + 1.5 * (size / (width * 0.4))) * (0.4 + 0.6 * (1 + hvWave)) + 1.6 * hvProx);
+      strokeWeight((0.3 + 1.5 * (size / (Math.min(width, height) * 0.4))) * (0.4 + 0.6 * (1 + hvWave)) + 1.6 * hvProx);
       size = size * (1 + 0.14 * hvProx);
 
       beginShape();

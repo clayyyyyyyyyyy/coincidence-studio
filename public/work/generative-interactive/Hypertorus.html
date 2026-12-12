@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+<script src="site-adaptive.js"></script>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"/>
   <title>Hypertorus</title>
@@ -117,7 +118,7 @@
       // makes the structure ~10% larger than a literal 1:1 mapping.
       const REF = 430;
       const SIZE_BUMP = 1.1;
-      const s = (width / REF) * SIZE_BUMP;
+      const s = (Math.min(width, height) / REF) * SIZE_BUMP;
       const layers = 35;
       const pointsPerLayer = 35;
       const sphereSize = 3 * s;

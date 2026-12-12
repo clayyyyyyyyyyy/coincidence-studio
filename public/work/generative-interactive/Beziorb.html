@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
+<script src="site-adaptive.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
 <style>
@@ -57,7 +58,7 @@ function bzRender(f, mouseAngle) {
 
   push();
   translate(width / 2, height / 2);
-  scale(width / REF);
+  scale(Math.min(width, height) / REF);
   drawAnimatedHyperbolicLines(f * 0.1, mouseAngle);
   drawBoundaryCircle(f * 0.1);
   pop();
