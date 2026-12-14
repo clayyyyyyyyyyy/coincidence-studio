@@ -1,21 +1,66 @@
 ---
 import Base from '../layouts/Base.astro';
+import Carousel from '../components/Carousel.astro';
+
+// The rest of the work, below the carousel.
+const media = [
+  { label: 'Synthetic Video', preview: 'video', file: '/work/synthetic-video/ClayDevlin_SubwayDaydream_1x1_web.mp4' },
+  { label: 'Painting', preview: 'image', file: '/work/painting/Devlin_Clay_1.jpeg' },
+  { label: 'Mixed Media', preview: 'image', file: '/work/mixed-media/IMG_8051.jpg' },
+  { label: 'Film Photography', preview: 'image', file: '/work/film-photography/bound.jpg' },
+  { label: 'Client Work', preview: 'video', file: '/work/client-work/steps-instrumental_web.mp4' },
+];
 ---
 
 <Base title="Clay Devlin" fullbleed>
-  <div class="hero">
-    <div class="hero-content">
-      <div class="bio">
-        <p>hello world. my name is clay devlin, and my website is under construction. check back soon :)</p>
-      </div>
+  <section id="top" class="intro">
+    <div class="bio">
+      <p>hello world. my name is clay devlin, and my website is under construction. check back soon :)</p>
     </div>
-  </div>
+  </section>
+
+  <section id="work" class="work">
+    <Carousel />
+
+    <div class="media-grid">
+      {media.map((item) => (
+        <div class="media-item">
+          <div class="media-thumb">
+            {item.preview === 'video' ? (
+              <video class="thumb-media" src={item.file} autoplay loop muted playsinline></video>
+            ) : (
+              <img class="thumb-media" src={item.file} alt={item.label} loading="lazy" />
+            )}
+          </div>
+          <span class="media-label">{item.label}</span>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section id="contact" class="contact">
+    <img
+      src="https://media1.tenor.com/m/Jh2FUqhs6CAAAAAC/even-though-we%27re-miles-apart-a-computer-screen-connects-our-hearts-heart.gif"
+      alt="A computer screen with a heart"
+      loading="lazy"
+    />
+    <p class="contact-text">For inquiries, contact <a href="mailto:clay@sanctum.art">clay@sanctum.art</a></p>
+  </section>
 </Base>
 
 <style>
+  :global(html) {
+    scroll-behavior: smooth;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :global(html) {
+      scroll-behavior: auto;
+    }
+  }
+
   :global(body.fullbleed) {
     background: #fff;
-    overflow: hidden;
   }
 
   :global(body.fullbleed main) {
@@ -27,25 +72,28 @@ import Base from '../layouts/Base.astro';
     display: none;
   }
 
-  .hero {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 5;
+  /* Sections land just below the fixed shape nav. */
+  section {
+    scroll-margin-top: 76px;
+  }
+
+  #top {
+    scroll-margin-top: 0;
+  }
+
+  /* Bio, under the shapes */
+  .intro {
+    padding: 96px 2rem 2.5rem;
     display: flex;
-    align-items: center;
     justify-content: center;
   }
 
-  .hero-content {
+  .bio {
     max-width: 520px;
-    padding: 0 2rem;
   }
 
   .bio p {
-    font-family: 'BDO Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: var(--font-body);
     font-size: clamp(0.875rem, 1.8vw, 1.05rem);
     font-weight: 400;
     line-height: 1.7;
@@ -53,9 +101,85 @@ import Base from '../layouts/Base.astro';
     max-width: none;
   }
 
-  @media (max-width: 600px) {
-    .hero-content {
-      padding: 0 1.5rem;
+  /* Other media */
+  .media-grid {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: clamp(1.5rem, 4vw, 3rem);
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: clamp(3rem, 8vw, 5.5rem) 2rem;
+  }
+
+  .media-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .media-thumb {
+    position: relative;
+    width: clamp(100px, 14vw, 160px);
+    height: clamp(100px, 14vw, 160px);
+    border-radius: 22.37%;
+    overflow: hidden;
+    background: #f2f2f0;
+  }
+
+  .thumb-media {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .media-label {
+    font-family: var(--font-body);
+    font-size: clamp(0.7rem, 1.4vw, 0.85rem);
+    color: #1A1A1A;
+    text-align: center;
+    letter-spacing: 0.01em;
+  }
+
+  /* Contact */
+  .contact {
+    min-height: 100svh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2rem;
+    padding: 4rem 2rem;
+  }
+
+  .contact img {
+    max-width: 320px;
+    width: 80%;
+  }
+
+  .contact-text {
+    font-family: var(--font-body);
+    font-size: 1rem;
+    color: #1A1A1A;
+    letter-spacing: -0.01em;
+    text-align: center;
+  }
+
+  .contact-text a {
+    color: #1A1A1A;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.3);
+  }
+
+  .contact-text a:hover {
+    border-color: #1A1A1A;
+  }
+
+  @media (max-width: 640px) {
+    .intro {
+      padding: 88px 1.5rem 2rem;
     }
   }
 </style>

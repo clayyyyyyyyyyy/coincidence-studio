@@ -1,0 +1,426 @@
+---
+// The creative coding pieces, one at a time, drifting to the next every few
+// seconds. The stage is a quiet window: it doesn't take touch, so the page
+// scrolls freely over it. Opening a piece full screen is where it responds to
+// the hand, with the same previous/next arrows as before.
+import sketchData from '../data/sketches.json';
+
+const sketches = sketchData.map((s) => ({ file: s.file, title: s.title }));
+---
+
+<div class="carousel" id="carousel">
+  <div class="carousel-stage">
+    <iframe class="carousel-frame is-front" title="" tabindex="-1" aria-hidden="true" scrolling="no"></iframe>
+    <iframe class="carousel-frame" title="" tabindex="-1" aria-hidden="true" scrolling="no"></iframe>
+    <button class="carousel-open" id="carousel-open" aria-label="Open full screen"></button>
+  </div>
+
+  <div class="carousel-bar">
+    <span class="carousel-title" id="carousel-title" aria-live="off"></span>
+    <div class="carousel-controls">
+      <button class="carousel-btn" id="carousel-prev" aria-label="Previous piece">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M15 5L8 12L15 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button class="carousel-btn" id="carousel-toggle" aria-label="Pause" aria-pressed="false">
+        <svg class="icon-pause" width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M9 6V18M15 6V18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <svg class="icon-play" width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M9 6L18 12L9 18Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      </button>
+      <button class="carousel-btn" id="carousel-next" aria-label="Next piece">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M9 5L16 12L9 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Full-screen viewer -->
+<div class="viewer-overlay" id="viewer-overlay" role="dialog" aria-modal="true" aria-label="Creative coding viewer">
+  <iframe id="viewer-iframe" class="viewer-iframe" title="Artwork" scrolling="no"></iframe>
+  <button class="viewer-btn viewer-close" id="viewer-close" aria-label="Close">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M6 6L18 18M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+  <div class="viewer-controls">
+    <button class="viewer-btn" id="viewer-prev" aria-label="Previous piece">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M15 5L8 12L15 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <button class="viewer-btn" id="viewer-next" aria-label="Next piece">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M9 5L16 12L9 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+</div>
+
+<script is:inline define:vars={{ sketches }}>
+(function () {
+  var DWELL = 8000;   // how long a piece stays before drifting to the next
+  var FADE = 1400;    // crossfade; keep in step with the CSS transition
+  var SETTLE = 500;   // let a piece draw its first frames before it is shown
+  var BASE = '/work/generative-interactive/';
+  var BLANK = 'about:blank';
+
+  var root = document.getElementById('carousel');
+  var stage = root.querySelector('.carousel-stage');
+  var layers = root.querySelectorAll('.carousel-frame');
+  var titleEl = document.getElementById('carousel-title');
+  var openBtn = document.getElementById('carousel-open');
+  var toggleBtn = document.getElementById('carousel-toggle');
+  var overlay = document.getElementById('viewer-overlay');
+  var viewerFrame = document.getElementById('viewer-iframe');
+  var closeBtn = document.getElementById('viewer-close');
+
+  var n = sketches.length;
+  var index = Math.floor(Math.random() * n);
+  var front = 0;
+  var token = 0;
+  var timer = null;
+  var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var state = { onScreen: false, tabHidden: document.hidden, viewer: false, hover: false, paused: reduceMotion };
+
+  function url(i) { return BASE + sketches[i].file + '.html'; }
+  function running() { return state.onScreen && !state.tabHidden && !state.viewer; }
+
+  function label() {
+    titleEl.textContent = sketches[index].title;
+    openBtn.setAttribute('aria-label', 'Open ' + sketches[index].title + ' full screen');
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (!running() || state.hover || state.paused) return;
+    timer = setTimeout(function () { show(index + 1); }, DWELL);
+  }
+
+  // Load the piece into the hidden layer, then fade it in over the current one.
+  function show(i) {
+    index = (i + n) % n;
+    label();
+    clearTimeout(timer);
+    var mine = ++token;
+    var back = layers[1 - front];
+    var current = layers[front];
+    var revealed = false;
+
+    function reveal() {
+      if (revealed || mine !== token) return;
+      revealed = true;
+      back.classList.add('is-front');
+      current.classList.remove('is-front');
+      front = 1 - front;
+      setTimeout(function () {
+        if (mine !== token) return;
+        current.src = BLANK; // stop the piece that just faded out
+        schedule();
+      }, FADE);
+    }
+
+    back.onload = function () {
+      if (back.getAttribute('src') !== BLANK) setTimeout(reveal, SETTLE);
+    };
+    back.src = url(index);
+    setTimeout(reveal, 6000); // a slow network shouldn't stall the carousel
+  }
+
+  // Nothing renders while the carousel is out of view, the tab is hidden, or
+  // the full-screen viewer is open.
+  function rest() {
+    token++;
+    clearTimeout(timer);
+    layers[0].src = BLANK;
+    layers[1].src = BLANK;
+  }
+
+  function sync() {
+    if (running()) show(index);
+    else rest();
+  }
+
+  new IntersectionObserver(function (entries) {
+    var on = entries[0].isIntersecting;
+    if (on === state.onScreen) return;
+    state.onScreen = on;
+    sync();
+  }).observe(stage);
+
+  document.addEventListener('visibilitychange', function () {
+    state.tabHidden = document.hidden;
+    sync();
+  });
+
+  // Controls
+  document.getElementById('carousel-prev').addEventListener('click', function () { show(index - 1); });
+  document.getElementById('carousel-next').addEventListener('click', function () { show(index + 1); });
+
+  function renderToggle() {
+    toggleBtn.classList.toggle('is-paused', state.paused);
+    toggleBtn.setAttribute('aria-label', state.paused ? 'Play' : 'Pause');
+    toggleBtn.setAttribute('aria-pressed', String(state.paused));
+  }
+  toggleBtn.addEventListener('click', function () {
+    state.paused = !state.paused;
+    renderToggle();
+    schedule();
+  });
+  renderToggle();
+
+  // Resting the cursor on the carousel holds the current piece.
+  root.addEventListener('mouseenter', function () { state.hover = true; schedule(); });
+  root.addEventListener('mouseleave', function () { state.hover = false; schedule(); });
+
+  root.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') show(index - 1);
+    if (e.key === 'ArrowRight') show(index + 1);
+  });
+
+  // Full-screen viewer
+  function openViewer() {
+    state.viewer = true;
+    rest();
+    viewerFrame.src = url(index);
+    overlay.classList.add('active');
+    document.documentElement.style.overflow = 'hidden';
+    closeBtn.focus();
+  }
+
+  function closeViewer() {
+    if (!state.viewer) return;
+    overlay.classList.remove('active');
+    document.documentElement.style.overflow = '';
+    setTimeout(function () {
+      if (!overlay.classList.contains('active')) viewerFrame.src = BLANK;
+    }, 400);
+    state.viewer = false;
+    sync();
+    openBtn.focus({ preventScroll: true });
+  }
+
+  function viewerStep(dir) {
+    index = (index + dir + n) % n;
+    label();
+    viewerFrame.src = url(index);
+  }
+
+  openBtn.addEventListener('click', openViewer);
+  closeBtn.addEventListener('click', closeViewer);
+  document.getElementById('viewer-prev').addEventListener('click', function () { viewerStep(-1); });
+  document.getElementById('viewer-next').addEventListener('click', function () { viewerStep(1); });
+
+  document.addEventListener('keydown', function (e) {
+    if (!state.viewer) return;
+    if (e.key === 'Escape') closeViewer();
+    if (e.key === 'ArrowLeft') viewerStep(-1);
+    if (e.key === 'ArrowRight') viewerStep(1);
+  });
+
+  label();
+})();
+</script>
+
+<style>
+  .carousel {
+    width: min(100% - 4rem, 1100px);
+    margin: 0 auto;
+  }
+
+  .carousel-stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    max-height: 70svh;
+    background: #000;
+    border-radius: 20px;
+    overflow: hidden;
+    isolation: isolate;
+    transform: translateZ(0); /* keeps the rounded corners clipping WebGL in Safari */
+  }
+
+  .carousel-frame {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: none;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 1.4s ease-in-out;
+  }
+
+  .carousel-frame.is-front {
+    opacity: 1;
+  }
+
+  .carousel-open {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    border: none;
+    padding: 0;
+    cursor: zoom-in;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .carousel-open:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -6px;
+    border-radius: 20px;
+  }
+
+  .carousel-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 0.6rem;
+  }
+
+  .carousel-title {
+    font-family: var(--font-body);
+    font-size: 0.9rem;
+    color: #1A1A1A;
+    letter-spacing: 0.01em;
+  }
+
+  .carousel-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-right: -10px;
+  }
+
+  .carousel-btn {
+    width: 40px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    border: none;
+    border-radius: 50%;
+    padding: 0;
+    cursor: pointer;
+    color: rgba(26, 26, 26, 0.5);
+    transition: color 0.2s ease;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  .carousel-btn:hover {
+    color: #1A1A1A;
+  }
+
+  .carousel-btn:focus-visible {
+    outline: 2px solid #1A1A1A;
+    outline-offset: -4px;
+  }
+
+  .carousel-btn .icon-play,
+  .carousel-btn.is-paused .icon-pause {
+    display: none;
+  }
+
+  .carousel-btn.is-paused .icon-play {
+    display: block;
+  }
+
+  /* Full-screen viewer */
+  .viewer-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 10000; /* above the shape nav */
+    background: #000;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.35s ease, visibility 0s linear 0.35s;
+  }
+
+  .viewer-overlay.active {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 0.35s ease;
+  }
+
+  .viewer-iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: none;
+  }
+
+  .viewer-btn {
+    width: 48px;
+    height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.1);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 0.5px solid rgba(255, 255, 255, 0.15);
+    color: rgba(255, 255, 255, 0.75);
+    cursor: pointer;
+    transition: background 0.2s ease, color 0.2s ease;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  .viewer-btn:hover {
+    background: rgba(255, 255, 255, 0.2);
+    color: #fff;
+  }
+
+  .viewer-btn:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+  }
+
+  .viewer-close {
+    position: absolute;
+    top: max(16px, env(safe-area-inset-top));
+    right: 16px;
+    z-index: 10;
+  }
+
+  .viewer-controls {
+    position: absolute;
+    bottom: 32px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 2rem;
+  }
+
+  @media (max-width: 640px) {
+    /* Edge to edge on phones: the pieces are made for a portrait canvas. */
+    .carousel {
+      width: 100%;
+    }
+
+    .carousel-stage {
+      aspect-ratio: 4 / 5;
+      border-radius: 0;
+    }
+
+    .carousel-open:focus-visible {
+      border-radius: 0;
+    }
+
+    .carousel-bar {
+      padding: 0.5rem 1.25rem 0;
+    }
+
+    .viewer-controls {
+      bottom: 40px;
+      gap: 3rem;
+    }
+
+    .viewer-controls .viewer-btn {
+      width: 56px;
+      height: 56px;
+    }
+  }
+</style>

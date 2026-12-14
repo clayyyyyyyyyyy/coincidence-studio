@@ -1,63 +1,17 @@
 ---
-import Base from '../layouts/Base.astro';
+// This used to be its own page. It now lives as a section of the home page.
 ---
 
-<Base title="Contact" description="Get in touch with Clay Devlin.">
-  <div class="contact">
-    <img src="https://media1.tenor.com/m/Jh2FUqhs6CAAAAAC/even-though-we%27re-miles-apart-a-computer-screen-connects-our-hearts-heart.gif" alt="A computer screen with a heart" />
-    <p class="contact-text">For inquiries, contact <a href="mailto:clay@sanctum.art">clay@sanctum.art</a></p>
-  </div>
-</Base>
-
-<style>
-  :global(body) {
-    background: #fbfdfd !important;
-    overflow: hidden;
-  }
-
-  :global(main) {
-    padding: 0 !important;
-    background: #fbfdfd !important;
-  }
-
-  :global(.site-footer) {
-    display: none;
-  }
-
-  .contact {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 2rem;
-    background: #fbfdfd;
-  }
-
-  .contact img {
-    max-width: 320px;
-    width: 80%;
-  }
-
-  .contact-text {
-    font-family: 'BDO Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
-    font-size: 1rem;
-    font-weight: 400;
-    color: #1A1A1A;
-    letter-spacing: -0.01em;
-  }
-
-  .contact-text a {
-    color: #1A1A1A;
-    text-decoration: none;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.3);
-  }
-
-  .contact-text a:hover {
-    border-color: #1A1A1A;
-  }
-</style>
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="refresh" content="0; url=/#contact" />
+    <link rel="canonical" href="/#contact" />
+    <title>Contact — Clay Devlin</title>
+    <script is:inline>window.location.replace('/#contact');</script>
+  </head>
+  <body>
+    <a href="/#contact">Contact</a>
+  </body>
+</html>
