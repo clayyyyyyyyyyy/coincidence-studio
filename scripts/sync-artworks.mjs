@@ -4,7 +4,8 @@
 //
 // Reads the app's `artworks` table (active rows, in app order), downloads each
 // piece's HTML into public/work/generative-interactive/, applies the site's
-// desktop adaptations (scripts/adaptations.mjs), and rewrites
+// desktop adaptations (scripts/adaptations.mjs), saves each piece's still
+// (thumbs/, used by the home carousel's cards), and rewrites
 // src/data/sketches.json, which every gallery page reads.
 //
 // Pieces marked "source": "local" in sketches.json are not in scrnsvr; they are
@@ -13,6 +14,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import sharp from 'sharp';
 import { adapt } from './adaptations.mjs';
 
 // The scrnsvr app's Supabase project. The anon key is public by design:
@@ -23,7 +25,9 @@ const SUPABASE_ANON_KEY =
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const htmlDir = path.join(root, 'public/work/generative-interactive');
+const thumbDir = path.join(htmlDir, 'thumbs');
 const dataFile = path.join(root, 'src/data/sketches.json');
+const THUMB_WIDTH = 900; // the catalogue's stills are full phone screenshots; this is plenty for a card
 
 // "Hidden Message" -> slug "hidden-message", file "HiddenMessage"
 const words = (title) => title.trim().split(/[^A-Za-z0-9]+/).filter(Boolean);
@@ -39,7 +43,7 @@ async function get(url, init) {
 }
 
 const query = new URLSearchParams({
-  select: 'title,html_url,order_index',
+  select: 'title,html_url,thumb_url,order_index',
   is_active: 'eq.true',
   order: 'order_index.asc,title.asc',
 });
@@ -57,7 +61,14 @@ for (const row of rows) {
   const file = toFile(row.title);
   const adapted = adapt(file, html);
   warnings.push(...adapted.warnings);
-  pieces.push({ slug: toSlug(row.title), file, title: toTitle(row.title), source: 'scrnsvr', html: adapted.html });
+  let thumb = null;
+  if (row.thumb_url) {
+    const original = Buffer.from(await (await get(row.thumb_url)).arrayBuffer());
+    thumb = await sharp(original).resize({ width: THUMB_WIDTH, withoutEnlargement: true }).jpeg({ quality: 78, mozjpeg: true }).toBuffer();
+  } else {
+    warnings.push(`${file}: no still in the catalogue; its carousel card will be blank until the piece loads`);
+  }
+  pieces.push({ slug: toSlug(row.title), file, title: toTitle(row.title), source: 'scrnsvr', html: adapted.html, thumb });
 }
 
 let previous = [];
@@ -69,9 +80,13 @@ const local = previous.filter((p) => p.source === 'local' && !taken.has(p.slug))
 
 await mkdir(htmlDir, { recursive: true });
 await mkdir(path.dirname(dataFile), { recursive: true });
-for (const p of pieces) await writeFile(path.join(htmlDir, `${p.file}.html`), p.html);
+await mkdir(thumbDir, { recursive: true });
+for (const p of pieces) {
+  await writeFile(path.join(htmlDir, `${p.file}.html`), p.html);
+  if (p.thumb) await writeFile(path.join(thumbDir, `${p.file}.jpg`), p.thumb);
+}
 
-const list = [...pieces.map(({ html, ...rest }) => rest), ...local];
+const list = [...pieces.map(({ html, thumb, ...rest }) => rest), ...local];
 await writeFile(dataFile, JSON.stringify(list, null, 2) + '\n');
 
 const before = new Set(previous.map((p) => p.slug));
