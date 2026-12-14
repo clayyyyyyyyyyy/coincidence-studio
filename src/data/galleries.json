@@ -1,0 +1,168 @@
+[
+  {
+    "slug": "synthetic-video",
+    "label": "Synthetic Video",
+    "items": [
+      {
+        "type": "video",
+        "src": "/work/synthetic-video/ClayDevlin_SubwayDaydream_1x1_web.mp4"
+      },
+      {
+        "type": "video",
+        "src": "/work/synthetic-video/ClayDevlin_EveryAngelIsTerrifying_16x9_web.mp4"
+      }
+    ]
+  },
+  {
+    "slug": "painting",
+    "label": "Painting",
+    "items": [
+      {
+        "type": "image",
+        "src": "/work/web/painting/Devlin_Clay_1.jpg",
+        "width": 1621,
+        "height": 2000
+      },
+      {
+        "type": "image",
+        "src": "/work/web/painting/FindingOrder%20copy.jpg",
+        "width": 1402,
+        "height": 2000
+      },
+      {
+        "type": "image",
+        "src": "/work/web/painting/IMG_4570%20copy.jpg",
+        "width": 2000,
+        "height": 1501
+      },
+      {
+        "type": "image",
+        "src": "/work/web/painting/IMG_6556.jpg",
+        "width": 1178,
+        "height": 777
+      },
+      {
+        "type": "image",
+        "src": "/work/web/painting/Self%20Portrait.jpg",
+        "width": 2000,
+        "height": 1526
+      },
+      {
+        "type": "image",
+        "src": "/work/web/painting/Star_Print.jpg",
+        "width": 1504,
+        "height": 2000
+      }
+    ]
+  },
+  {
+    "slug": "mixed-media",
+    "label": "Mixed Media",
+    "items": [
+      {
+        "type": "image",
+        "src": "/work/web/mixed-media/IMG_8051.jpg",
+        "width": 1003,
+        "height": 1003
+      },
+      {
+        "type": "image",
+        "src": "/work/web/mixed-media/3e7343a5-db64-4508-a813-d99a2d061007_claydevlin_subtle_chaos_octane_render_dramatic_lighting.jpg",
+        "width": 1024,
+        "height": 1024
+      },
+      {
+        "type": "image",
+        "src": "/work/web/mixed-media/71c61884-2c0f-43c3-b755-70b0277e293f_claydevlin_first_day_of_kindergarten_acid_trip_on_the_playground%203.jpg",
+        "width": 1024,
+        "height": 1024
+      },
+      {
+        "type": "image",
+        "src": "/work/web/mixed-media/ChaosCollageFinal.jpg",
+        "width": 2000,
+        "height": 1475
+      },
+      {
+        "type": "image",
+        "src": "/work/web/mixed-media/Dissolve.jpg",
+        "width": 1111,
+        "height": 2000
+      },
+      {
+        "type": "image",
+        "src": "/work/web/mixed-media/IMG_2355.jpg",
+        "width": 2000,
+        "height": 1372
+      },
+      {
+        "type": "image",
+        "src": "/work/web/mixed-media/img009.jpg",
+        "width": 1440,
+        "height": 851
+      },
+      {
+        "type": "image",
+        "src": "/work/web/mixed-media/Untitled_Artwork%20copy.jpg",
+        "width": 2000,
+        "height": 1499
+      }
+    ]
+  },
+  {
+    "slug": "film-photography",
+    "label": "Film Photography",
+    "items": [
+      {
+        "type": "image",
+        "src": "/work/web/film-photography/bound.jpg",
+        "width": 2000,
+        "height": 1214
+      },
+      {
+        "type": "image",
+        "src": "/work/web/film-photography/Darryl2.jpg",
+        "width": 2000,
+        "height": 1214
+      },
+      {
+        "type": "image",
+        "src": "/work/web/film-photography/UrbanBlur.jpg",
+        "width": 2000,
+        "height": 1526
+      }
+    ]
+  },
+  {
+    "slug": "client-work",
+    "label": "Client Work",
+    "items": [
+      {
+        "type": "video",
+        "src": "/work/client-work/steps-instrumental_web.mp4"
+      },
+      {
+        "type": "image",
+        "src": "/work/web/client-work/Comfortable.jpg",
+        "width": 1024,
+        "height": 1024
+      },
+      {
+        "type": "image",
+        "src": "/work/web/client-work/honeymack.jpg",
+        "width": 2000,
+        "height": 2000
+      },
+      {
+        "type": "video",
+        "src": "/work/client-work/morning_web.mp4"
+      },
+      {
+        "type": "image",
+        "src": "/work/web/client-work/P.S%20Cover%20(Final).jpg",
+        "width": 2000,
+        "height": 2000
+      }
+    ]
+  }
+]

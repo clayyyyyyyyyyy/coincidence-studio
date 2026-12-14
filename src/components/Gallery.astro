@@ -1,0 +1,241 @@
+---
+// Full-screen gallery for the work tiles. Any element with a `data-gallery`
+// attribute (the index of a gallery in src/data/galleries.json) opens it.
+// One piece at a time, with the same arrows and X as the creative coding
+// viewer; arrow keys, Esc and a sideways swipe work too.
+import galleryData from '../data/galleries.json';
+
+const galleries = galleryData.map((g) => ({ label: g.label, items: g.items.map((i) => ({ type: i.type, src: i.src })) }));
+---
+
+<div class="gallery-overlay" id="gallery-overlay" role="dialog" aria-modal="true" aria-label="Gallery">
+  <div class="gallery-stage" id="gallery-stage"></div>
+  <button class="gallery-btn gallery-close" id="gallery-close" aria-label="Close">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M6 6L18 18M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+  <div class="gallery-controls" id="gallery-controls">
+    <button class="gallery-btn" id="gallery-prev" aria-label="Previous">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M15 5L8 12L15 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <button class="gallery-btn" id="gallery-next" aria-label="Next">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M9 5L16 12L9 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+</div>
+
+<script is:inline define:vars={{ galleries }}>
+(function () {
+  var overlay = document.getElementById('gallery-overlay');
+  var stage = document.getElementById('gallery-stage');
+  var controls = document.getElementById('gallery-controls');
+  var closeBtn = document.getElementById('gallery-close');
+
+  var items = [];
+  var index = 0;
+  var opener = null;
+  var isOpen = false;
+
+  function clear() {
+    var video = stage.querySelector('video');
+    if (video) { video.pause(); video.removeAttribute('src'); video.load(); }
+    stage.textContent = '';
+  }
+
+  function show(i) {
+    index = (i + items.length) % items.length;
+    var item = items[index];
+    clear();
+    var el;
+    if (item.type === 'video') {
+      el = document.createElement('video');
+      el.controls = true;
+      el.loop = true;
+      el.playsInline = true;
+      el.src = item.src;
+      el.addEventListener('loadeddata', function () { el.classList.add('is-ready'); });
+      // Opened on purpose, so it plays with sound; if the browser refuses, play muted.
+      var playing = el.play();
+      if (playing && playing.catch) playing.catch(function () { el.muted = true; el.play().catch(function () {}); });
+    } else {
+      el = document.createElement('img');
+      el.alt = '';
+      el.draggable = false;
+      el.addEventListener('load', function () { el.classList.add('is-ready'); });
+      el.src = item.src;
+      // Have the next image ready.
+      var next = items[(index + 1) % items.length];
+      if (next.type === 'image') new Image().src = next.src;
+    }
+    el.className = 'gallery-item';
+    stage.appendChild(el);
+  }
+
+  function open(g, from) {
+    items = galleries[g].items;
+    if (!items.length) return;
+    opener = from;
+    isOpen = true;
+    overlay.setAttribute('aria-label', galleries[g].label);
+    controls.style.display = items.length > 1 ? '' : 'none';
+    overlay.classList.add('active');
+    document.documentElement.style.overflow = 'hidden';
+    window.dispatchEvent(new CustomEvent('site:covered', { detail: true })); // the carousel rests
+    show(0);
+    closeBtn.focus();
+  }
+
+  function close() {
+    if (!isOpen) return;
+    isOpen = false;
+    var playing = stage.querySelector('video');
+    if (playing) playing.pause(); // sound stops at once, before the fade
+    overlay.classList.remove('active');
+    document.documentElement.style.overflow = '';
+    setTimeout(function () { if (!isOpen) clear(); }, 350);
+    window.dispatchEvent(new CustomEvent('site:covered', { detail: false }));
+    if (opener) opener.focus({ preventScroll: true });
+  }
+
+  document.querySelectorAll('[data-gallery]').forEach(function (tile) {
+    tile.addEventListener('click', function () { open(Number(tile.dataset.gallery), tile); });
+  });
+
+  closeBtn.addEventListener('click', close);
+  document.getElementById('gallery-prev').addEventListener('click', function () { show(index - 1); });
+  document.getElementById('gallery-next').addEventListener('click', function () { show(index + 1); });
+
+  // Clicking the dark space around a piece closes the gallery.
+  stage.addEventListener('click', function (e) { if (e.target === stage) close(); });
+
+  document.addEventListener('keydown', function (e) {
+    if (!isOpen) return;
+    if (e.key === 'Escape') close();
+    if (items.length < 2) return;
+    if (e.key === 'ArrowLeft') show(index - 1);
+    if (e.key === 'ArrowRight') show(index + 1);
+  });
+
+  var swipe = null;
+  stage.addEventListener('touchstart', function (e) {
+    swipe = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  }, { passive: true });
+  stage.addEventListener('touchend', function (e) {
+    if (!swipe || items.length < 2) return;
+    var dx = e.changedTouches[0].clientX - swipe.x;
+    var dy = e.changedTouches[0].clientY - swipe.y;
+    swipe = null;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      e.preventDefault();
+      show(index + (dx < 0 ? 1 : -1));
+    }
+  });
+})();
+</script>
+
+<style>
+  .gallery-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 10000; /* above the shape nav */
+    background: #000;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.35s ease, visibility 0s linear 0.35s;
+  }
+
+  .gallery-overlay.active {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 0.35s ease;
+  }
+
+  .gallery-stage {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 72px 24px 104px; /* room for the X above and the arrows below */
+    touch-action: pan-y;
+  }
+
+  .gallery-stage :global(.gallery-item) {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    opacity: 0;
+    transition: opacity 0.5s ease;
+    user-select: none;
+  }
+
+  .gallery-stage :global(.gallery-item.is-ready) {
+    opacity: 1;
+  }
+
+  .gallery-btn {
+    width: 48px;
+    height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.1);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 0.5px solid rgba(255, 255, 255, 0.15);
+    color: rgba(255, 255, 255, 0.75);
+    cursor: pointer;
+    transition: background 0.2s ease, color 0.2s ease;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  .gallery-btn:hover {
+    background: rgba(255, 255, 255, 0.2);
+    color: #fff;
+  }
+
+  .gallery-btn:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+  }
+
+  .gallery-close {
+    position: absolute;
+    top: max(16px, env(safe-area-inset-top));
+    right: 16px;
+    z-index: 10;
+  }
+
+  .gallery-controls {
+    position: absolute;
+    bottom: 32px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 2rem;
+  }
+
+  @media (max-width: 640px) {
+    .gallery-stage {
+      padding: 76px 0 120px;
+    }
+
+    .gallery-controls {
+      bottom: 40px;
+      gap: 3rem;
+    }
+
+    .gallery-controls .gallery-btn {
+      width: 56px;
+      height: 56px;
+    }
+  }
+</style>

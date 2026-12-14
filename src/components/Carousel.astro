@@ -19,7 +19,6 @@ const BASE = '/work/generative-interactive/';
       </button>
     ))}
   </div>
-  <p class="carousel-title" id="carousel-title"></p>
 </div>
 
 <!-- Full-screen interaction mode -->
@@ -47,7 +46,6 @@ const BASE = '/work/generative-interactive/';
 
   var root = document.getElementById('carousel');
   var cards = Array.prototype.slice.call(root.querySelectorAll('.card'));
-  var titleEl = document.getElementById('carousel-title');
   var overlay = document.getElementById('viewer-overlay');
   var viewerFrame = document.getElementById('viewer-iframe');
   var closeBtn = document.getElementById('viewer-close');
@@ -66,10 +64,10 @@ const BASE = '/work/generative-interactive/';
   var index = Math.floor(Math.random() * n);
   var token = 0;
   var timer = null;
-  var state = { onScreen: false, tabHidden: document.hidden, viewer: false, hover: false };
+  var state = { onScreen: false, tabHidden: document.hidden, viewer: false, covered: false, hover: false };
 
   function url(i) { return BASE + sketches[i].file + '.html'; }
-  function running() { return state.onScreen && !state.tabHidden && !state.viewer; }
+  function running() { return state.onScreen && !state.tabHidden && !state.viewer && !state.covered; }
 
   // Where each card sits relative to the middle, the short way round the loop.
   function offset(i) {
@@ -89,7 +87,6 @@ const BASE = '/work/generative-interactive/';
       var img = card.firstElementChild;
       if (near && !img.getAttribute('src')) img.src = img.dataset.src;
     });
-    titleEl.textContent = sketches[index].title;
   }
 
   function schedule() {
@@ -154,6 +151,12 @@ const BASE = '/work/generative-interactive/';
 
   document.addEventListener('visibilitychange', function () {
     state.tabHidden = document.hidden;
+    sync();
+  });
+
+  // A gallery opened over the page.
+  window.addEventListener('site:covered', function (e) {
+    state.covered = !!e.detail;
     sync();
   });
 
@@ -311,16 +314,6 @@ const BASE = '/work/generative-interactive/';
   .card :global(.card-live.is-on) {
     opacity: 1;
     transition: opacity 1.2s ease-in-out;
-  }
-
-  .carousel-title {
-    width: var(--card-w);
-    max-width: none;
-    margin: 0.75rem auto 0;
-    font-family: var(--font-body);
-    font-size: 0.9rem;
-    color: #1A1A1A;
-    letter-spacing: 0.01em;
   }
 
   /* Full-screen interaction mode */

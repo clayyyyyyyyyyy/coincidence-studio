@@ -2,14 +2,12 @@
 import Base from '../layouts/Base.astro';
 import Carousel from '../components/Carousel.astro';
 
-// The rest of the work, below the carousel.
-const media = [
-  { label: 'Synthetic Video', preview: 'video', file: '/work/synthetic-video/ClayDevlin_SubwayDaydream_1x1_web.mp4' },
-  { label: 'Painting', preview: 'image', file: '/work/painting/Devlin_Clay_1.jpeg' },
-  { label: 'Mixed Media', preview: 'image', file: '/work/mixed-media/IMG_8051.jpg' },
-  { label: 'Film Photography', preview: 'image', file: '/work/film-photography/bound.jpg' },
-  { label: 'Client Work', preview: 'video', file: '/work/client-work/steps-instrumental_web.mp4' },
-];
+import Gallery from '../components/Gallery.astro';
+import galleries from '../data/galleries.json';
+
+// The rest of the work, below the carousel. Each tile opens its gallery;
+// the tile shows the gallery's first item. See scripts/build-galleries.mjs.
+const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
 ---
 
 <Base title="Clay Devlin" fullbleed>
@@ -23,17 +21,17 @@ const media = [
     <Carousel />
 
     <div class="media-grid">
-      {media.map((item) => (
-        <div class="media-item">
-          <div class="media-thumb">
-            {item.preview === 'video' ? (
-              <video class="thumb-media" src={item.file} autoplay loop muted playsinline></video>
+      {media.map((item, i) => (
+        <button class="media-item" data-gallery={i} aria-label={`Open ${item.label} gallery`}>
+          <span class="media-thumb">
+            {item.cover.type === 'video' ? (
+              <video class="thumb-media" src={item.cover.src} autoplay loop muted playsinline></video>
             ) : (
-              <img class="thumb-media" src={item.file} alt={item.label} loading="lazy" />
+              <img class="thumb-media" src={item.cover.src} alt="" loading="lazy" />
             )}
-          </div>
+          </span>
           <span class="media-label">{item.label}</span>
-        </div>
+        </button>
       ))}
     </div>
   </section>
@@ -46,6 +44,8 @@ const media = [
     />
     <p class="contact-text">For inquiries, contact <a href="mailto:clay@sanctum.art">clay@sanctum.art</a></p>
   </section>
+
+  <Gallery />
 </Base>
 
 <style>
@@ -117,6 +117,29 @@ const media = [
     flex-direction: column;
     align-items: center;
     gap: 0.75rem;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .media-item:hover .media-thumb,
+  .media-item:focus-visible .media-thumb {
+    transform: scale(1.04);
+  }
+
+  .media-item:active .media-thumb {
+    transform: scale(0.97);
+  }
+
+  .media-item:focus-visible {
+    outline: none;
+  }
+
+  .media-item:focus-visible .media-thumb {
+    outline: 2px solid #1A1A1A;
+    outline-offset: 3px;
   }
 
   .media-thumb {
@@ -126,6 +149,8 @@ const media = [
     border-radius: 22.37%;
     overflow: hidden;
     background: #f2f2f0;
+    display: block;
+    transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .thumb-media {
