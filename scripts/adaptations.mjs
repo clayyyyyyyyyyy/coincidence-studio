@@ -18,8 +18,11 @@ const edits = {
   Hypertorus: [['const s = (width / REF) * SIZE_BUMP;', `const s = (${fit} / REF) * SIZE_BUMP;`, 1]],
   Tesseractal: [['const s = width / 430;', `const s = ${fit} / 430;`, 1]],
   Hive: [['width * 0.4', `${fit} * 0.4`, 2]],
-  // Locked to a phone-portrait column; let it fill wider windows off-phone.
-  Gyroid: [['w = h * REF_ASPECT;', 'w = window.SITE_DESKTOP ? windowWidth : h * REF_ASPECT;', 1]],
+  // Locked to a 9:19.5 column, which pillarboxes in any wider window: desktop,
+  // a phone browser with its toolbars showing, the square preview card. Fill
+  // the window instead; the shader frames by height, so a wider canvas shows
+  // more of the scene to each side. (Requested for phones too.)
+  Gyroid: [['w = h * REF_ASPECT;', 'w = windowWidth;', 1]],
   // Laid out in fixed pixels for a phone-width canvas, so it sat as a narrow
   // column with visible line ends. Off-phone: scale the scene to the short
   // side, run the outer rungs to the canvas edge, and map the pointer back
