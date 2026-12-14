@@ -44,6 +44,20 @@
 
   --max-width: 1200px;
   --content-width: 720px;
+
+  /* The card every piece of work sits in on the home page: the creative
+     coding carousel and the media cards below it share these. */
+  --card-w: min(1100px, 78vw);
+  --card-h: min(calc(var(--card-w) * 0.625), 70svh);
+  --card-radius: 20px;
+}
+
+@media (max-width: 640px) {
+  :root {
+    /* Portrait cards on phones. */
+    --card-h: min(calc(var(--card-w) * 4 / 3), 68svh);
+    --card-radius: 16px;
+  }
 }
 
 /* Reset */

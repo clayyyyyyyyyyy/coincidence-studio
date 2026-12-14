@@ -5,8 +5,8 @@ import Carousel from '../components/Carousel.astro';
 import Gallery from '../components/Gallery.astro';
 import galleries from '../data/galleries.json';
 
-// The rest of the work, below the carousel. Each tile opens its gallery;
-// the tile shows the gallery's first item. See scripts/build-galleries.mjs.
+// The rest of the work, below the carousel. Each card opens its gallery;
+// the card shows the gallery's first item. See scripts/build-galleries.mjs.
 const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
 ---
 
@@ -20,17 +20,14 @@ const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
   <section id="work" class="work">
     <Carousel />
 
-    <div class="media-grid">
+    <div class="media-cards">
       {media.map((item, i) => (
-        <button class="media-item" data-gallery={i} aria-label={`Open ${item.label} gallery`}>
-          <span class="media-thumb">
-            {item.cover.type === 'video' ? (
-              <video class="thumb-media" src={item.cover.src} autoplay loop muted playsinline></video>
-            ) : (
-              <img class="thumb-media" src={item.cover.src} alt="" loading="lazy" />
-            )}
-          </span>
-          <span class="media-label">{item.label}</span>
+        <button class="media-card" data-gallery={i} aria-label={`Open ${item.label} gallery`}>
+          {item.cover.type === 'video' ? (
+            <video class="media-cover" src={item.cover.src} loop muted playsinline preload="metadata"></video>
+          ) : (
+            <img class="media-cover" src={item.cover.src} alt="" loading="lazy" />
+          )}
         </button>
       ))}
     </div>
@@ -47,6 +44,19 @@ const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
 
   <Gallery />
 </Base>
+
+<script is:inline>
+  // The cover videos play only while they are on screen.
+  (function () {
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) entry.target.play().catch(function () {});
+        else entry.target.pause();
+      });
+    }, { threshold: 0.15 });
+    document.querySelectorAll('video.media-cover').forEach(function (video) { observer.observe(video); });
+  })();
+</script>
 
 <style>
   :global(html) {
@@ -102,71 +112,44 @@ const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
   }
 
   /* Other media */
-  .media-grid {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: clamp(1.5rem, 4vw, 3rem);
-    max-width: 1100px;
-    margin: 0 auto;
-    padding: clamp(3rem, 8vw, 5.5rem) 2rem;
-  }
-
-  .media-item {
+  .media-cards {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.75rem;
+    gap: clamp(1.5rem, 3vw, 2.5rem);
+    padding: clamp(1.5rem, 3vw, 2.5rem) 0 clamp(3rem, 8vw, 5.5rem);
+  }
+
+  /* Same card as the carousel: same width, height and corners. */
+  .media-card {
+    position: relative;
+    display: block;
+    width: var(--card-w);
+    height: var(--card-h);
     padding: 0;
     border: none;
-    background: none;
-    cursor: pointer;
+    border-radius: var(--card-radius);
+    background: #000;
+    overflow: hidden;
+    cursor: zoom-in;
+    isolation: isolate;
+    transform: translateZ(0);
     -webkit-tap-highlight-color: transparent;
   }
 
-  .media-item:hover .media-thumb,
-  .media-item:focus-visible .media-thumb {
-    transform: scale(1.04);
-  }
-
-  .media-item:active .media-thumb {
-    transform: scale(0.97);
-  }
-
-  .media-item:focus-visible {
-    outline: none;
-  }
-
-  .media-item:focus-visible .media-thumb {
+  .media-card:focus-visible {
     outline: 2px solid #1A1A1A;
     outline-offset: 3px;
   }
 
-  .media-thumb {
-    position: relative;
-    width: clamp(100px, 14vw, 160px);
-    height: clamp(100px, 14vw, 160px);
-    border-radius: 22.37%;
-    overflow: hidden;
-    background: #f2f2f0;
-    display: block;
-    transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  .thumb-media {
+  .media-cover {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
+    max-width: none;
     object-fit: cover;
-  }
-
-  .media-label {
-    font-family: var(--font-body);
-    font-size: clamp(0.7rem, 1.4vw, 0.85rem);
-    color: #1A1A1A;
-    text-align: center;
-    letter-spacing: 0.01em;
+    pointer-events: none;
   }
 
   /* Contact */

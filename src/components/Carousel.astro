@@ -232,10 +232,7 @@ const BASE = '/work/generative-interactive/';
 
 <style>
   .carousel {
-    --card-w: min(1100px, 78vw);
-    --card-h: min(calc(var(--card-w) * 0.625), 70svh);
     --gap: clamp(12px, 2vw, 28px);
-    --radius: 20px;
     --live-scale: 1;
     width: 100%;
     overflow: hidden;
@@ -256,7 +253,7 @@ const BASE = '/work/generative-interactive/';
     margin-left: calc(var(--card-w) / -2);
     padding: 0;
     border: none;
-    border-radius: var(--radius);
+    border-radius: var(--card-radius);
     background: #000;
     overflow: hidden;
     cursor: pointer;
@@ -395,8 +392,6 @@ const BASE = '/work/generative-interactive/';
        piece renders half again larger and is scaled down to fit, so it draws
        as a full piece and not as one of scrnsvr's small gallery tiles. */
     .carousel {
-      --card-h: min(calc(var(--card-w) * 4 / 3), 68svh);
-      --radius: 16px;
       --live-scale: 1.5;
     }
 
