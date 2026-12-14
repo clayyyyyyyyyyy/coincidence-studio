@@ -26,7 +26,7 @@ const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
           {item.cover.type === 'video' ? (
             <video class="media-cover" src={item.cover.src} loop muted playsinline preload="metadata"></video>
           ) : (
-            <img class="media-cover" src={item.cover.src} alt="" loading="lazy" />
+            <img class="media-cover" src={item.cover.src} width={item.cover.width} height={item.cover.height} alt="" loading="lazy" />
           )}
         </button>
       ))}
@@ -54,7 +54,12 @@ const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
         else entry.target.pause();
       });
     }, { threshold: 0.15 });
-    document.querySelectorAll('video.media-cover').forEach(function (video) { observer.observe(video); });
+    document.querySelectorAll('video.media-cover').forEach(function (video) {
+      function sized() { if (video.videoWidth) video.setAttribute('data-sized', ''); }
+      video.addEventListener('loadedmetadata', sized);
+      sized();
+      observer.observe(video);
+    });
   })();
 </script>
 
@@ -120,12 +125,11 @@ const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
     padding: clamp(1.5rem, 3vw, 2.5rem) 0 clamp(3rem, 8vw, 5.5rem);
   }
 
-  /* Same card as the carousel: same width, height and corners. */
+  /* As wide as the carousel's cards, with the same corners. Each cover keeps
+     its own proportions, so the heights differ. */
   .media-card {
-    position: relative;
     display: block;
     width: var(--card-w);
-    height: var(--card-h);
     padding: 0;
     border: none;
     border-radius: var(--card-radius);
@@ -143,13 +147,16 @@ const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
   }
 
   .media-cover {
-    position: absolute;
-    inset: 0;
+    display: block;
     width: 100%;
-    height: 100%;
+    height: auto;
     max-width: none;
-    object-fit: cover;
     pointer-events: none;
+  }
+
+  /* Holds a sensible shape until a video's own size is known. */
+  video.media-cover:not([data-sized]) {
+    aspect-ratio: 16 / 9;
   }
 
   /* Contact */
