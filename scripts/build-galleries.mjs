@@ -14,6 +14,19 @@ import { readdir, writeFile, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import sharp from 'sharp';
+import { execFileSync } from 'node:child_process';
+
+// A video's pixel size, so the page can hold its shape before it loads.
+// Needs ffprobe (part of ffmpeg); without it the size is left out.
+function videoSize(file) {
+  try {
+    const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { encoding: 'utf8' });
+    const [width, height] = out.trim().split(',').map(Number);
+    if (width && height) return { width, height };
+  } catch {}
+  console.warn(`Warning: could not read the size of ${path.basename(file)} (is ffprobe installed?)`);
+  return {};
+}
 
 const categories = [
   { slug: 'synthetic-video', label: 'Synthetic Video', cover: 'ClayDevlin_SubwayDaydream_1x1_web.mp4' },
@@ -45,7 +58,7 @@ for (const { slug, label, cover } of categories) {
   await mkdir(path.join(webDir, slug), { recursive: true });
   for (const file of files) {
     if (VIDEO.test(file)) {
-      items.push({ type: 'video', src: url('work', slug, file) });
+      items.push({ type: 'video', src: url('work', slug, file), ...videoSize(path.join(workDir, slug, file)) });
       continue;
     }
     const name = file.replace(/\.[^.]+$/, '') + '.jpg';

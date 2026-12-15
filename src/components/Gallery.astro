@@ -70,7 +70,7 @@ const galleries = galleryData.map((g) => ({ label: g.label, items: g.items.map((
     stage.appendChild(el);
   }
 
-  function open(g, from) {
+  function open(g, from, at) {
     items = galleries[g].items;
     if (!items.length) return;
     opener = from;
@@ -80,7 +80,7 @@ const galleries = galleryData.map((g) => ({ label: g.label, items: g.items.map((
     overlay.classList.add('active');
     document.documentElement.style.overflow = 'hidden';
     window.dispatchEvent(new CustomEvent('site:covered', { detail: true })); // the carousel rests
-    show(0);
+    show(at || 0);
     closeBtn.focus();
   }
 
@@ -97,7 +97,7 @@ const galleries = galleryData.map((g) => ({ label: g.label, items: g.items.map((
   }
 
   document.querySelectorAll('[data-gallery]').forEach(function (tile) {
-    tile.addEventListener('click', function () { open(Number(tile.dataset.gallery), tile); });
+    tile.addEventListener('click', function () { open(Number(tile.dataset.gallery), tile, Number(tile.dataset.index) || 0); });
   });
 
   closeBtn.addEventListener('click', close);

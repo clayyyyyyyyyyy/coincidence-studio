@@ -5,9 +5,9 @@ import Carousel from '../components/Carousel.astro';
 import Gallery from '../components/Gallery.astro';
 import galleries from '../data/galleries.json';
 
-// The rest of the work, below the carousel. Each card opens its gallery;
-// the card shows the gallery's first item. See scripts/build-galleries.mjs.
-const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
+// The rest of the work, below the carousel: every piece of every gallery, in
+// one scroll. Each opens its gallery at that piece. See scripts/build-galleries.mjs.
+const media = galleries.flatMap((g, gi) => g.items.map((item, k) => ({ label: g.label, gallery: gi, index: k, item })));
 ---
 
 <Base title="Clay Devlin" fullbleed>
@@ -21,12 +21,12 @@ const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
     <Carousel />
 
     <div class="media-cards">
-      {media.map((item, i) => (
-        <button class="media-card" data-gallery={i} aria-label={`Open ${item.label} gallery`}>
-          {item.cover.type === 'video' ? (
-            <video class="media-cover" src={item.cover.src} loop muted playsinline preload="metadata"></video>
+      {media.map((m) => (
+        <button class="media-card" data-gallery={m.gallery} data-index={m.index} aria-label={`Open ${m.label}, piece ${m.index + 1}`}>
+          {m.item.type === 'video' ? (
+            <video class="media-cover" src={m.item.src} width={m.item.width} height={m.item.height} loop muted playsinline preload="metadata"></video>
           ) : (
-            <img class="media-cover" src={item.cover.src} width={item.cover.width} height={item.cover.height} alt="" loading="lazy" />
+            <img class="media-cover" src={m.item.src} width={m.item.width} height={m.item.height} alt="" loading="lazy" />
           )}
         </button>
       ))}
@@ -46,7 +46,7 @@ const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
 </Base>
 
 <script is:inline>
-  // The cover videos play only while they are on screen.
+  // The videos load and play only while they are on screen.
   (function () {
     var observer = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {
@@ -54,12 +54,7 @@ const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
         else entry.target.pause();
       });
     }, { threshold: 0.15 });
-    document.querySelectorAll('video.media-cover').forEach(function (video) {
-      function sized() { if (video.videoWidth) video.setAttribute('data-sized', ''); }
-      video.addEventListener('loadedmetadata', sized);
-      sized();
-      observer.observe(video);
-    });
+    document.querySelectorAll('video.media-cover').forEach(function (video) { observer.observe(video); });
   })();
 </script>
 
@@ -154,8 +149,8 @@ const media = galleries.map((g) => ({ label: g.label, cover: g.items[0] }));
     pointer-events: none;
   }
 
-  /* Holds a sensible shape until a video's own size is known. */
-  video.media-cover:not([data-sized]) {
+  /* Fallback shape for a video whose size is not in the manifest. */
+  video.media-cover:not([width]) {
     aspect-ratio: 16 / 9;
   }
 
