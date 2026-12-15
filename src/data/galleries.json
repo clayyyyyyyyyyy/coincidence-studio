@@ -4,16 +4,22 @@
     "label": "Synthetic Video",
     "items": [
       {
-        "type": "video",
-        "src": "/work/synthetic-video/ClayDevlin_SubwayDaydream_1x1_web.mp4",
-        "width": 1024,
-        "height": 1024
+        "type": "image",
+        "src": "/work/web/synthetic-video/Sketchbook.jpg",
+        "width": 1100,
+        "height": 825
       },
       {
         "type": "video",
         "src": "/work/synthetic-video/ClayDevlin_EveryAngelIsTerrifying_16x9_web.mp4",
         "width": 1280,
         "height": 720
+      },
+      {
+        "type": "video",
+        "src": "/work/synthetic-video/ClayDevlin_SubwayDaydream_1x1_web.mp4",
+        "width": 1024,
+        "height": 1024
       }
     ]
   },
