@@ -27,6 +27,10 @@ const BASE = '/work/generative-interactive/';
   <button class="viewer-btn viewer-close" id="viewer-close" aria-label="Close">
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M6 6L18 18M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
   </button>
+  <button class="viewer-btn viewer-sound" id="viewer-sound" aria-label="Mute sound" aria-pressed="false" hidden>
+    <svg class="sound-on" width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M4 9.5V14.5H7.5L12 18.5V5.5L7.5 9.5H4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M15.5 9C16.5 9.8 17 10.8 17 12C17 13.2 16.5 14.2 15.5 15M18 6.5C19.7 7.9 20.5 9.8 20.5 12C20.5 14.2 19.7 16.1 18 17.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <svg class="sound-off" width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M4 9.5V14.5H7.5L12 18.5V5.5L7.5 9.5H4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M16 9.5L21 14.5M21 9.5L16 14.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+  </button>
   <div class="viewer-controls">
     <button class="viewer-btn" id="viewer-prev" aria-label="Previous piece">
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M15 5L8 12L15 19" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -37,6 +41,7 @@ const BASE = '/work/generative-interactive/';
   </div>
 </div>
 
+<script is:inline src="/site-sound.js"></script>
 <script is:inline define:vars={{ sketches, BASE }}>
 (function () {
   var DWELL = 8000;    // how long a piece stays in the middle
@@ -186,11 +191,57 @@ const BASE = '/work/generative-interactive/';
     }
   });
 
+  // Sound in the viewer. Seven pieces are played by /site-sound.js from their
+  // scrnsvr sound profiles; Hidden Message carries its own sound. The mute
+  // button shows only for pieces that have sound.
+  var OWN_SOUND = ['HiddenMessage'];
+  var soundBtn = document.getElementById('viewer-sound');
+  var sound = window.SiteSound;
+
+  function showMute() {
+    var off = sound.muted;
+    soundBtn.classList.toggle('is-muted', off);
+    soundBtn.setAttribute('aria-pressed', off ? 'true' : 'false');
+    soundBtn.setAttribute('aria-label', off ? 'Turn sound on' : 'Mute sound');
+  }
+
+  // A piece with its own sound is muted from outside, through p5.sound.
+  function muteOwn() {
+    try {
+      var w = viewerFrame.contentWindow;
+      if (w && typeof w.outputVolume === 'function') w.outputVolume(sound.muted ? 0 : 1, 0.1);
+    } catch (e) {}
+  }
+
+  // Runs inside the click or key press that shows a piece, so sound may start.
+  function startSound() {
+    if (!sound) return;
+    var file = sketches[index].file;
+    var own = OWN_SOUND.indexOf(file) !== -1;
+    soundBtn.hidden = !own;
+    sound.start(file).then(function (has) {
+      if (sketches[index].file === file && state.viewer) soundBtn.hidden = !(has || own);
+    });
+  }
+
+  if (sound) {
+    showMute();
+    soundBtn.addEventListener('click', function () {
+      sound.setMuted(!sound.muted);
+      showMute();
+      muteOwn();
+    });
+    viewerFrame.addEventListener('load', function () {
+      if (OWN_SOUND.indexOf(sketches[index].file) !== -1) setTimeout(muteOwn, 600);
+    });
+  }
+
   // Full-screen interaction mode
   function openViewer() {
     state.viewer = true;
     state.hover = false;
     rest();
+    startSound();
     viewerFrame.src = url(index);
     overlay.classList.add('active');
     document.documentElement.style.overflow = 'hidden';
@@ -201,6 +252,8 @@ const BASE = '/work/generative-interactive/';
     if (!state.viewer) return;
     overlay.classList.remove('active');
     document.documentElement.style.overflow = '';
+    if (sound) sound.stop();
+    soundBtn.hidden = true;
     setTimeout(function () {
       if (!overlay.classList.contains('active')) viewerFrame.src = BLANK;
     }, 400);
@@ -212,6 +265,7 @@ const BASE = '/work/generative-interactive/';
 
   function viewerStep(dir) {
     index = (index + dir + n) % n;
+    startSound();
     viewerFrame.src = url(index);
   }
 
@@ -374,6 +428,26 @@ const BASE = '/work/generative-interactive/';
     top: max(16px, env(safe-area-inset-top));
     right: 16px;
     z-index: 10;
+  }
+
+  .viewer-sound {
+    position: absolute;
+    top: max(16px, env(safe-area-inset-top));
+    right: 76px;
+    z-index: 10;
+  }
+
+  .viewer-sound[hidden] {
+    display: none;
+  }
+
+  .viewer-sound .sound-off,
+  .viewer-sound.is-muted .sound-on {
+    display: none;
+  }
+
+  .viewer-sound.is-muted .sound-off {
+    display: block;
   }
 
   .viewer-controls {

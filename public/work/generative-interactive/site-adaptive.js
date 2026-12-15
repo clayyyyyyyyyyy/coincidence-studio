@@ -5,7 +5,24 @@
 // draws 9x the pixels the screen can show. This maps each requested density
 // to its desktop equivalent.
 //
-// On a phone this file does nothing at all: it returns before touching p5.
+// On a phone the density part does nothing at all: it returns before touching p5.
+// Sound: in the scrnsvr app the pieces emit events to a native bridge called
+// Sanctum. When a piece is open in the site's full-screen viewer, this stands
+// in for it and passes the events to the page's sound engine (/site-sound.js).
+// Anywhere else (carousel cards, the piece opened on its own) there is no
+// bridge and the piece runs exactly as before.
+(function () {
+  try {
+    var frame = window.frameElement;
+    if (!frame || frame.id !== 'viewer-iframe' || !window.parent.SiteSound) return;
+    window.Sanctum = {
+      emit: function (type, payload) {
+        try { window.parent.SiteSound.emit(type, payload); } catch (e) {}
+      },
+    };
+  } catch (e) {}
+})();
+
 (function () {
   var scr = window.screen || {};
   var isPhone = Math.min(scr.width || 0, scr.height || 0) <= 500;

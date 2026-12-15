@@ -43,7 +43,7 @@ async function get(url, init) {
 }
 
 const query = new URLSearchParams({
-  select: 'title,html_url,thumb_url,order_index',
+  select: 'title,html_url,thumb_url,order_index,haptic_audio_profile',
   is_active: 'eq.true',
   order: 'order_index.asc,title.asc',
 });
@@ -68,7 +68,7 @@ for (const row of rows) {
   } else {
     warnings.push(`${file}: no still in the catalogue; its carousel card will be blank until the piece loads`);
   }
-  pieces.push({ slug: toSlug(row.title), file, title: toTitle(row.title), source: 'scrnsvr', html: adapted.html, thumb });
+  pieces.push({ slug: toSlug(row.title), file, title: toTitle(row.title), source: 'scrnsvr', html: adapted.html, thumb, sound: row.haptic_audio_profile?.audio ?? null });
 }
 
 let previous = [];
@@ -86,7 +86,11 @@ for (const p of pieces) {
   if (p.thumb) await writeFile(path.join(thumbDir, `${p.file}.jpg`), p.thumb);
 }
 
-const list = [...pieces.map(({ html, thumb, ...rest }) => rest), ...local];
+// The app's sound design for each piece, played on the site by site-sound.js.
+const sounds = Object.fromEntries(pieces.filter((p) => p.sound).map((p) => [p.file, p.sound]));
+await writeFile(path.join(htmlDir, 'sound-profiles.json'), JSON.stringify(sounds) + '\n');
+
+const list = [...pieces.map(({ html, thumb, sound, ...rest }) => rest), ...local];
 await writeFile(dataFile, JSON.stringify(list, null, 2) + '\n');
 
 const before = new Set(previous.map((p) => p.slug));
