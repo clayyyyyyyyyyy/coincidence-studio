@@ -29,7 +29,7 @@ function videoSize(file) {
 }
 
 const categories = [
-  { slug: 'synthetic-video', label: 'Synthetic Video', cover: 'Sketchbook.webp' },
+  { slug: 'synthetic-video', label: 'Synthetic Video', cover: 'DotLoop_web.mp4' },
   { slug: 'painting', label: 'Painting', cover: 'Devlin_Clay_1.jpeg' },
   { slug: 'mixed-media', label: 'Mixed Media', cover: 'IMG_8051.jpg' },
   { slug: 'film-photography', label: 'Film Photography', cover: 'bound.jpg' },

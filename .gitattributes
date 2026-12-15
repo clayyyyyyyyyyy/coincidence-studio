@@ -1,3 +1,5 @@
 *.MP4 filter=lfs diff=lfs merge=lfs -text
 *.mp4 filter=lfs diff=lfs merge=lfs -text
 *.mov filter=lfs diff=lfs merge=lfs -text
+# Small enough for plain git (this file could not be uploaded to LFS from the cloud session).
+public/work/synthetic-video/DotLoop_web.mp4 !filter !diff !merge -text

@@ -4,10 +4,10 @@
     "label": "Synthetic Video",
     "items": [
       {
-        "type": "image",
-        "src": "/work/web/synthetic-video/Sketchbook.jpg",
-        "width": 1100,
-        "height": 825
+        "type": "video",
+        "src": "/work/synthetic-video/DotLoop_web.mp4",
+        "width": 1760,
+        "height": 1334
       },
       {
         "type": "video",
